@@ -314,3 +314,107 @@ def test_known_limitation_multi_number_quote_accepts_wrong_field_number_as_verif
     verifier = CitationVerifier(threshold=85)
     verified = {item.name: item for item in verifier.verify(raw, chunks)}
     assert verified["contract_value"].status == FieldStatus.VERIFIED
+
+
+def test_verifier_v2_blocks_truncated_quote_missing_value():
+    verifier = CitationVerifier(threshold=85)
+    raw = _make_raw_extraction(
+        effective_date=("01/03/2026", "Hôm nay, ngày 01 tháng 03"),
+        contract_value=("500.000.000 đồng", "Giá trị hợp đồng: 500.000."),
+        party_b_name=("Công ty TNHH An Phát", "BÊN B: Công ty TNHH"),
+    )
+
+    verified = {item.name: item for item in verifier.verify(raw, _sample_chunks())}
+
+    assert verified["effective_date"].status == FieldStatus.VALUE_NOT_IN_QUOTE
+    assert verified["contract_value"].status == FieldStatus.VALUE_NOT_IN_QUOTE
+    assert verified["party_b_name"].status == FieldStatus.VALUE_NOT_IN_QUOTE
+
+
+def test_verifier_v2_payment_terms_requires_exact_numeric_tokens():
+    verifier = CitationVerifier(threshold=85)
+    chunks = [
+        {
+            "chunk_id": 0,
+            "page": 1,
+            "text": "Thanh toán chia làm 02 đợt: đợt 1 tạm ứng 40% trong vòng 15 ngày sau khi ký.",
+        }
+    ]
+
+    # Hợp lệ: rút gọn số 0 đầu ("2 đợt", "40%", "15 ngày") vẫn phải đạt.
+    raw_ok = _make_raw_extraction(
+        party_a_name=(None, None),
+        party_b_name=(None, None),
+        party_b_tax_code=(None, None),
+        party_b_legal_representative=(None, None),
+        contract_value=(None, None),
+        effective_date=(None, None),
+        payment_terms=(
+            "Chia làm 2 đợt: đợt 1 tạm ứng 40% trong vòng 15 ngày sau khi ký.",
+            "Thanh toán chia làm 02 đợt: đợt 1 tạm ứng 40% trong vòng 15 ngày sau khi ký.",
+        ),
+    )
+    verified_ok = {item.name: item for item in verifier.verify(raw_ok, chunks)}
+    assert verified_ok["payment_terms"].status == FieldStatus.VERIFIED
+
+    # Sai 1 chữ số ở ngày hoặc tỷ lệ % phải bị chặn dù partial_ratio vẫn > 85.
+    for bad_terms in (
+        "Thanh toán chia làm 02 đợt: đợt 1 tạm ứng 40% trong vòng 25 ngày sau khi ký.",
+        "Thanh toán chia làm 02 đợt: đợt 1 tạm ứng 50% trong vòng 15 ngày sau khi ký.",
+        "Thanh toán chia làm 02 đợt: đợt 1 tạm ứng 40% trong vòng 15 tháng sau khi ký.",
+    ):
+        raw_bad = _make_raw_extraction(
+            party_a_name=(None, None),
+            party_b_name=(None, None),
+            party_b_tax_code=(None, None),
+            party_b_legal_representative=(None, None),
+            contract_value=(None, None),
+            effective_date=(None, None),
+            payment_terms=(
+                bad_terms,
+                "Thanh toán chia làm 02 đợt: đợt 1 tạm ứng 40% trong vòng 15 ngày sau khi ký.",
+            ),
+        )
+        verified_bad = {item.name: item for item in verifier.verify(raw_bad, chunks)}
+        assert verified_bad["payment_terms"].status == FieldStatus.VALUE_NOT_IN_QUOTE
+
+
+def test_verifier_v2_lexical_token_offsets_and_evidence_context():
+    chunks = [
+        {"chunk_id": 0, "page": 1, "text": "HỢP ĐỒNG   DỊCH VỤ."},
+        {"chunk_id": 1, "page": 1, "text": "Mã số thuế: 0310000001-001,"},
+        {"chunk_id": 2, "page": 2, "text": "Giá trị: 1.500.000.000 đồng!"},
+    ]
+    raw = _make_raw_extraction(
+        party_a_name=(None, None),
+        party_b_name=(None, None),
+        party_b_legal_representative=(None, None),
+        effective_date=(None, None),
+        payment_terms=(None, None),
+        party_b_tax_code=("0310000001", "Mã số thuế: 0310000001-001,"),
+        contract_value=("1.500.000.000 đồng", "0310000001-001, Giá trị: 1.500.000.000 đồng!"),
+    )
+
+    verifier = CitationVerifier(threshold=85)
+    verified = {item.name: item for item in verifier.verify(raw, chunks)}
+
+    # Chuỗi token chuẩn hóa của toàn văn:
+    # 0:hợp 1:đồng 2:dịch 3:vụ | 4:mã 5:số 6:thuế 7:0310000001 8:001 | 9:giá 10:trị 11:1 12:500 13:000 14:000 15:đồng
+    tax_field = verified["party_b_tax_code"]
+    assert tax_field.status == FieldStatus.VERIFIED
+    assert tax_field.chunk_id == 1
+    assert tax_field.page == 1
+    assert (tax_field.token_start, tax_field.token_end) == (4, 9)
+    assert tax_field.evidence_context is not None
+    assert "0310000001-001" in tax_field.evidence_context["match"]
+    assert "hợp đồng" in tax_field.evidence_context["before"]
+
+    # Quote xuyên ranh giới chunk 1 -> chunk 2 giữ nguyên chunk_id=1, page=1 nhưng bao phủ đủ token [7, 16).
+    val_field = verified["contract_value"]
+    assert val_field.status == FieldStatus.VERIFIED
+    assert val_field.chunk_id == 1
+    assert val_field.page == 1
+    assert (val_field.token_start, val_field.token_end) == (7, 16)
+    assert verified["party_a_name"].token_start is None
+    assert verified["party_a_name"].token_end is None
+    assert verified["party_a_name"].evidence_context is None

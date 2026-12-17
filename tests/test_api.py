@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from app.extraction.schema import ExtractedField, RawExtraction
+from app.extraction.schema import ContractTermsExtraction, ExtractedField, PartyExtraction, RawExtraction
 from app.main import app
 
 
@@ -169,13 +169,27 @@ def test_full_pipeline_upload_process_result(client, tmp_path):
         payment_terms=ExtractedField(value="Chuyển khoản", quote="Thanh toán: Chuyển khoản"),
     )
 
+    clean_party = PartyExtraction(
+        party_a_name=clean_extraction.party_a_name,
+        party_b_name=clean_extraction.party_b_name,
+        party_b_tax_code=clean_extraction.party_b_tax_code,
+        party_b_legal_representative=clean_extraction.party_b_legal_representative,
+    )
+    clean_terms = ContractTermsExtraction(
+        contract_value=clean_extraction.contract_value,
+        effective_date=clean_extraction.effective_date,
+        payment_terms=clean_extraction.payment_terms,
+    )
+
     mock_chunks = [
         {"chunk_id": 1, "page": 1, "text": "Bên A: Công ty Cổ phần Alpha. Bên B: Công ty TNHH An Phát. Mã số thuế: 0310000001. Đại diện: Nguyễn Minh Anh. Giá trị: 500.000.000 đồng. Ngày hiệu lực: 01/01/2026. Thanh toán: Chuyển khoản."}
     ]
 
     with patch("app.api.routes.check_ollama_alive", return_value=True), \
          patch("app.agent.nodes.parse_document", return_value=mock_chunks), \
-         patch("app.agent.nodes.extract_fields", return_value=(clean_extraction, ["raw json"])):
+         patch("app.agent.nodes.extract_fields", return_value=(clean_extraction, ["raw json"])), \
+         patch("app.agent.nodes.extract_party_fields", return_value=(clean_party, ["party json"])), \
+         patch("app.agent.nodes.extract_terms_fields", return_value=(clean_terms, ["terms json"])):
 
         # POST /audit/process -> 202 Accepted và BackgroundTasks chạy tự động trong TestClient
         process_res = client.post(f"/api/v1/audit/process/{contract_id}")

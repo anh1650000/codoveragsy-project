@@ -1,8 +1,9 @@
 """Kiểm chứng trích dẫn và kiểm tra value-in-quote hoàn toàn bằng code thuần."""
 
-import re
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
+import re
 
 from rapidfuzz import fuzz
 
@@ -35,6 +36,15 @@ EXTRACTION_FIELD_NAMES: tuple[str, ...] = (
 _TAX_OR_ID_GROUP_RE = re.compile(
     r"\b\d{3,4}(?:\s+\d{3,4}){2,3}\b|\d+(?:\s*-\s*\d{3}\b)?"
 )
+# Định nghĩa lexical token theo mục 16.1 AGENTS.md: chuỗi chữ hoặc số Unicode liên tiếp;
+# dấu câu, gạch dưới và khoảng trắng là ranh giới, không phụ thuộc tokenizer của LLM.
+_LEXICAL_TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
+_PAYMENT_PERCENT_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:%|phần\s+trăm(?![a-zà-ỹ0-9]))")
+_PAYMENT_NUM_UNIT_AFTER_RE = re.compile(
+    r"(\d+(?:[.,]\d+)?)\s*(ngày|tháng|năm|tuần|giờ|đợt|lần)(?![a-zà-ỹ0-9])"
+)
+_PAYMENT_UNIT_BEFORE_NUM_RE = re.compile(r"(đợt|lần)\s+(\d+)(?![a-zà-ỹ0-9])")
+_PAYMENT_ANY_NUMBER_RE = re.compile(r"\d+(?:[.,]\d+)?")
 
 
 @dataclass(frozen=True)
@@ -48,11 +58,21 @@ class ChunkSpan:
 
 
 @dataclass(frozen=True)
+class LexicalToken:
+    """Một lexical token trên toàn văn chuẩn hóa kèm vị trí ký tự [start, end)."""
+
+    start: int
+    end: int
+    text: str
+
+
+@dataclass(frozen=True)
 class IndexedDocument:
-    """Tài liệu toàn văn đã chuẩn hóa kèm bảng offset để tính vị trí bằng code."""
+    """Tài liệu toàn văn đã chuẩn hóa kèm bảng offset ký tự và danh sách lexical token."""
 
     full_text: str
     spans: list[ChunkSpan]
+    tokens: tuple[LexicalToken, ...] = ()
 
 
 def _load_default_threshold() -> float:
@@ -91,7 +111,92 @@ def _build_indexed_document(chunks: Sequence[dict]) -> IndexedDocument:
         )
         cursor = end
 
-    return IndexedDocument(full_text="".join(parts), spans=spans)
+    full_text = "".join(parts)
+    tokens = tuple(
+        LexicalToken(start=m.start(), end=m.end(), text=m.group(0))
+        for m in _LEXICAL_TOKEN_RE.finditer(full_text)
+    )
+    return IndexedDocument(full_text=full_text, spans=spans, tokens=tokens)
+
+
+def _map_char_span_to_token_span(
+    span_start: int,
+    span_end: int,
+    tokens: Sequence[LexicalToken],
+) -> tuple[int | None, int | None]:
+    """Ánh xạ khoảng ký tự [span_start, span_end) sang chỉ số lexical token 0-based [token_start, token_end)."""
+    if not tokens or span_end <= span_start:
+        return None, None
+    # Dùng tìm kiếm nhị phân theo điểm kết thúc/bắt đầu để giữ độ phức tạp O(log N) trên hợp đồng dài.
+    low, high = 0, len(tokens)
+    while low < high:
+        mid = (low + high) // 2
+        if tokens[mid].end <= span_start:
+            low = mid + 1
+        else:
+            high = mid
+
+    if low >= len(tokens) or tokens[low].start >= span_end:
+        return None, None
+
+    token_start = low
+    token_end = low
+    while token_end < len(tokens) and tokens[token_end].start < span_end:
+        token_end += 1
+    return token_start, token_end
+
+
+def _build_evidence_context(
+    full_text: str,
+    span_start: int,
+    span_end: int,
+    tokens: Sequence[LexicalToken],
+    token_start: int | None,
+    token_end: int | None,
+    window_tokens: int = 18,
+) -> dict[str, str] | None:
+    """Trích ngữ cảnh xung quanh đoạn khớp để UI tô sáng vị trí trích dẫn."""
+    if not full_text or span_end <= span_start:
+        return None
+    if token_start is not None and token_end is not None and tokens:
+        ctx_start_idx = max(0, token_start - window_tokens)
+        ctx_end_idx = min(len(tokens), token_end + window_tokens)
+        before_start = tokens[ctx_start_idx].start if ctx_start_idx < token_start else span_start
+        after_end = tokens[ctx_end_idx - 1].end if ctx_end_idx > token_end else span_end
+    else:
+        before_start = max(0, span_start - 100)
+        after_end = min(len(full_text), span_end + 100)
+
+    return {
+        "before": full_text[before_start:span_start],
+        "match": full_text[span_start:span_end],
+        "after": full_text[span_end:after_end],
+    }
+
+
+def _normalize_payment_number(raw_num: str) -> str:
+    """Chuẩn hóa số nguyên/thập phân trong điều khoản thanh toán (vd '02' -> '2', '40,5' -> '40.5')."""
+    cleaned = raw_num.replace(",", ".")
+    if "." in cleaned:
+        int_part, frac_part = cleaned.split(".", 1)
+        int_norm = str(int(int_part)) if int_part.isdigit() else int_part
+        frac_norm = frac_part.rstrip("0")
+        return f"{int_norm}.{frac_norm}" if frac_norm else int_norm
+    return str(int(cleaned)) if cleaned.isdigit() else cleaned
+
+
+def _extract_payment_numeric_constraints(text: str) -> tuple[Counter[str], Counter[str]]:
+    """Trích ràng buộc số học (kèm đơn vị như %, ngày, đợt và các con số độc lập) từ điều khoản thanh toán."""
+    norm = normalize_text(text)
+    typed_tokens: list[str] = []
+    for match in _PAYMENT_PERCENT_RE.finditer(norm):
+        typed_tokens.append(f"{_normalize_payment_number(match.group(1))}%")
+    for match in _PAYMENT_NUM_UNIT_AFTER_RE.finditer(norm):
+        typed_tokens.append(f"{_normalize_payment_number(match.group(1))}_{match.group(2)}")
+    for match in _PAYMENT_UNIT_BEFORE_NUM_RE.finditer(norm):
+        typed_tokens.append(f"{_normalize_payment_number(match.group(2))}_{match.group(1)}")
+    all_numbers = [_normalize_payment_number(m.group(0)) for m in _PAYMENT_ANY_NUMBER_RE.finditer(norm)]
+    return Counter(typed_tokens), Counter(all_numbers)
 
 
 def _expand_to_token_boundaries(full_text: str, start: int, end: int) -> tuple[int, int]:
@@ -197,9 +302,22 @@ def _is_value_in_matched_text(
         if not norm_value or not norm_matched:
             return False
         # Nếu value dài hơn đoạn khớp gốc thì không thể chỉ là đoạn trích bỏ nhãn; dùng ratio toàn chuỗi.
-        if len(norm_value) > len(norm_matched):
-            return fuzz.ratio(norm_value, norm_matched) >= threshold
-        return fuzz.partial_ratio(norm_value, norm_matched) >= threshold
+        fuzzy_ok = (
+            fuzz.ratio(norm_value, norm_matched) >= threshold
+            if len(norm_value) > len(norm_matched)
+            else fuzz.partial_ratio(norm_value, norm_matched) >= threshold
+        )
+        if not fuzzy_ok:
+            return False
+        # V2 (Phương án 3A): khóa chính xác các thông số số học trọng yếu (%, số ngày, số đợt)
+        # vì partial_ratio dễ cho qua lỗi sai 1 chữ số (vd '15 ngày' vs '25 ngày', '40%' vs '50%').
+        val_typed, val_nums = _extract_payment_numeric_constraints(norm_value)
+        tgt_typed, tgt_nums = _extract_payment_numeric_constraints(norm_matched)
+        if any(tgt_typed[tok] < cnt for tok, cnt in val_typed.items()):
+            return False
+        if any(tgt_nums[num] < cnt for num, cnt in val_nums.items()):
+            return False
+        return True
 
     norm_value = normalize_text(value)
     return bool(norm_value) and norm_value in normalize_text(matched_text)
@@ -255,15 +373,36 @@ class CitationVerifier:
             )
 
         chunk_id, page = _locate_chunk(span_start, document.spans)
-        # Dùng đoạn văn gốc tại vị trí khớp (không tin chuỗi quote do LLM tự gõ lại) để kiểm tra value.
+        token_start, token_end = _map_char_span_to_token_span(
+            span_start, span_end, document.tokens
+        )
+        evidence_context = _build_evidence_context(
+            document.full_text,
+            span_start,
+            span_end,
+            document.tokens,
+            token_start,
+            token_end,
+        )
+        # Kiểm tra cả hai chiều để bịt lỗ hổng:
+        # 1) Kiểm tra trên đoạn văn gốc tại vị trí khớp (chống LLM sửa chữ số/tên trong quote).
+        # 2) Kiểm tra trên chính chuỗi quote LLM trích (chặn quote bị cắt cụt mất phần giá trị).
         matched_text = document.full_text[span_start:span_end]
-        if not _is_value_in_matched_text(
+        value_in_doc_span = _is_value_in_matched_text(
             field_name,
             extracted.value,
             matched_text,
             self.threshold,
             party_b_entity_type=party_b_entity_type,
-        ):
+        )
+        value_in_llm_quote = _is_value_in_matched_text(
+            field_name,
+            extracted.value,
+            norm_quote,
+            self.threshold,
+            party_b_entity_type=party_b_entity_type,
+        )
+        if not (value_in_doc_span and value_in_llm_quote):
             return VerifiedField(
                 name=field_name,
                 value=extracted.value,
@@ -272,6 +411,9 @@ class CitationVerifier:
                 match_score=score,
                 page=page,
                 chunk_id=chunk_id,
+                token_start=token_start,
+                token_end=token_end,
+                evidence_context=evidence_context,
             )
 
         return VerifiedField(
@@ -282,6 +424,9 @@ class CitationVerifier:
             match_score=score,
             page=page,
             chunk_id=chunk_id,
+            token_start=token_start,
+            token_end=token_end,
+            evidence_context=evidence_context,
         )
 
     def verify(

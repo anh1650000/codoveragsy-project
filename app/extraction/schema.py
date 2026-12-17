@@ -73,6 +73,57 @@ class VerifiedField(BaseModel):
     match_score: float | None
     page: int | None
     chunk_id: int | None
+    token_start: int | None = None
+    token_end: int | None = None
+    evidence_context: dict[str, str] | None = None
+
+
+class PartyExtraction(BaseModel):
+    """Schema đầu ra riêng của party_extraction_agent (4 trường định danh các bên)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    party_a_name: ExtractedField
+    party_b_name: ExtractedField
+    party_b_tax_code: ExtractedField
+    party_b_legal_representative: ExtractedField
+
+    @field_validator(
+        "party_a_name",
+        "party_b_name",
+        "party_b_tax_code",
+        "party_b_legal_representative",
+        mode="before",
+    )
+    @classmethod
+    def coerce_field(cls, v: object) -> dict[str, str | None] | object:
+        """Chuyển đổi linh hoạt nếu LLM trả về null thay vì object {value: null, quote: null}."""
+        if v is None:
+            return {"value": None, "quote": None}
+        return v
+
+
+class ContractTermsExtraction(BaseModel):
+    """Schema đầu ra riêng của contract_terms_extraction_agent (3 trường điều khoản)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    contract_value: ExtractedField
+    effective_date: ExtractedField
+    payment_terms: ExtractedField
+
+    @field_validator(
+        "contract_value",
+        "effective_date",
+        "payment_terms",
+        mode="before",
+    )
+    @classmethod
+    def coerce_field(cls, v: object) -> dict[str, str | None] | object:
+        """Chuyển đổi linh hoạt nếu LLM trả về null thay vì object {value: null, quote: null}."""
+        if v is None:
+            return {"value": None, "quote": None}
+        return v
 
 
 # Các trường bắt buộc theo mục 6 của AGENTS.md; nếu thiếu (NOT_PRESENT) phải chuyển người duyệt.
@@ -91,6 +142,7 @@ class AuditItem(BaseModel):
         "IDENTITY_MISMATCH",
         "VALUE_OVER_LIMIT",
         "NEEDS_HUMAN_REVIEW",
+        "INTERNAL_CONFLICT",
     ]
     field_name: str | None = None
     extracted_value: str | None = None
