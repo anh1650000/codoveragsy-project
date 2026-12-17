@@ -12,7 +12,11 @@ data/ollama/
 data/runs/
 data/eval/
 data/test_tmp/
-data/contracts/contract_00*.pdf
+data/contracts/contract_*.pdf
+data/contracts/contract_*.docx
+data/contracts/TestData/
+data/contracts/GenData/
+data/contracts/Hop dong phat hanh the tin dung.pdf
 *.log
 WEEKLY_PROMPTS.md
 README_w1.md

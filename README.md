@@ -1,246 +1,360 @@
-# Contract & Document Verification Agent System
+# Hệ thống Agent Kiểm chứng & Đối soát Hợp đồng
 
-Hệ thống tự động đọc hợp đồng định dạng PDF hoặc DOCX, trích xuất các thông tin quan trọng kèm đoạn trích dẫn nguyên văn và tự động đối chiếu thông tin đối tác với cơ sở dữ liệu nội bộ. Điểm cốt lõi của dự án là dùng mã kiểm chứng thuần túy (không dùng LLM để tự chấm LLM) nhằm phát hiện trích xuất sai lệch hoặc suy diễn không có căn cứ trong tài liệu gốc, đồng thời chuyển các trường hợp chưa chắc chắn cho con người kiểm tra.
+> **Tự động đọc hợp đồng PDF/DOCX, trích xuất thông tin kèm dẫn chứng nguyên văn, kiểm chứng chống AI bịa số liệu (hallucination) bằng code thuần, và đối soát tự động với cơ sở dữ liệu đối tác.**
 
-<!-- Chỗ chèn ảnh chụp màn hình giao diện tổng quan:
-![Giao diện chính của Contract Verification Agent](docs/screenshots/01-overview.png)
--->
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-Async-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![LangGraph](https://img.shields.io/badge/LangGraph-Agent_Workflow-1C3C3C)](https://www.langchain.com/langgraph)
+[![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+[![Ollama](https://img.shields.io/badge/Ollama-Local_LLM_4GB_VRAM-000000)](https://ollama.com/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](#giấy-phép)
 
 ---
 
-## Kiến trúc hệ thống
+## 1. Bài toán & Giá trị cốt lõi
 
-### 1. Sơ đồ tổng thể các thành phần
+Khi tiếp nhận hợp đồng từ đối tác (tệp PDF hoặc Word), nhân sự thường phải đọc thủ công để kiểm tra lại mã số thuế, người đại diện, giá trị hợp đồng và đối chiếu với danh sách đối tác đã phê duyệt trong hệ thống. Nếu dùng AI (LLM) đọc thẳng rồi kết luận, AI rất dễ mắc **ảo giác** — tự điền thông tin không có trong hợp đồng hoặc đọc nhầm số tiền/mã số thuế, đặc biệt khi dùng các mô hình nhỏ chạy nội bộ (4B tham số) hoặc khi hợp đồng dài hơn giới hạn bộ nhớ ngữ cảnh.
+
+Hệ thống này giải quyết bài toán trên theo nguyên tắc tách biệt vai trò rõ ràng:
+
+- **Đầu vào:** Tệp hợp đồng `.pdf` (có lớp văn bản) hoặc `.docx`, không giới hạn độ dài trang.
+- **Nguyên tắc kiểm soát:** AI **chỉ làm nhiệm vụ trích xuất** thông tin kèm **đoạn văn nguyên văn (quote)** làm bằng chứng. Toàn bộ việc kiểm chứng bằng chứng, phát hiện mâu thuẫn nội tại và đối soát với cơ sở dữ liệu đều do **code Python thuần thực hiện** — tuyệt đối không dùng AI để tự chấm bài cho AI.
+- **Đầu ra:** Báo cáo thẩm định minh bạch gồm 7 trường thông tin đã xác minh, vị trí trang và vùng chữ bôi sáng (highlight) ngay trong ngữ cảnh gốc, các cảnh báo sai lệch/mâu thuẫn cụ thể và trạng thái kết luận cuối cùng (`CLEAN`, `NEEDS_REVIEW`, `DISCREPANCY_FOUND`).
+
+### Hệ thống kiểm tra những gì?
+
+<details open>
+<summary><b>7 trường thông tin được trích xuất & xác thực</b></summary>
+
+| Trường thông tin | Ý nghĩa nghiệp vụ | Bắt buộc? | Cách kiểm chứng bằng chứng |
+| :--- | :--- | :---: | :--- |
+| **Tên Bên A** | Tên công ty của mình (bên giao/nhận chuẩn) | Tùy chọn | Chuẩn hóa tên doanh nghiệp (`TNHH`, `CP`...) và so khớp trong đoạn trích |
+| **Tên Bên B** | Tên đối tác cần thẩm định | **Bắt buộc** | Chuẩn hóa tên doanh nghiệp và đối chiếu chéo với hệ thống |
+| **Mã số thuế Bên B** | Mã số thuế (hoặc CCCD) định danh đối tác | **Bắt buộc** | Tách riêng dãy chữ số (bỏ hậu tố chi nhánh) và kiểm tra xuất hiện đúng trong đoạn trích |
+| **Người đại diện Bên B** | Họ tên người đại diện ký kết của đối tác | Tùy chọn | Chuẩn hóa chữ hoa/thường và so khớp với hồ sơ đối tác |
+| **Giá trị hợp đồng** | Tổng số tiền hoặc hạn mức giao dịch (VNĐ) | **Bắt buộc** | Quy đổi chữ/số (`tỷ`, `triệu`, `VNĐ`) về số nguyên và kiểm tra khớp chính xác |
+| **Ngày hiệu lực** | Thời điểm hợp đồng bắt đầu có hiệu lực | Tùy chọn | Chuẩn hóa nhiều định dạng ngày Việt Nam về chuẩn chung và đối chiếu trong đoạn trích |
+| **Điều khoản thanh toán** | Tỷ lệ tạm ứng, thời hạn thanh toán, số ngày/đợt | Tùy chọn | Bắt buộc các con số, tỷ lệ `%` và đơn vị thời gian phải xuất hiện đúng trong đoạn trích |
+
+</details>
+
+<details open>
+<summary><b>5 loại cảnh báo và 3 mức kết luận đầu ra</b></summary>
+
+| Loại cảnh báo | Ý nghĩa | Dẫn tới mức kết luận |
+| :--- | :--- | :---: |
+| **Không tìm thấy đối tác** (`ENTITY_NOT_FOUND`) | Cả mã số thuế lẫn tên Bên B đều chưa có trong cơ sở dữ liệu đối tác | `DISCREPANCY_FOUND` |
+| **Sai lệch định danh** (`IDENTITY_MISMATCH`) | Mã số thuế, tên công ty hoặc người đại diện không khớp hồ sơ đã lưu | `DISCREPANCY_FOUND` |
+| **Vượt hạn mức** (`VALUE_OVER_LIMIT`) | Giá trị hợp đồng vượt quá hạn mức giao dịch tối đa cho phép của đối tác | `DISCREPANCY_FOUND` |
+| **Mâu thuẫn nội tại** (`INTERNAL_CONFLICT`) | Ngay trong cùng một hợp đồng có hai điều khoản ghi giá trị, MST hoặc ngày hiệu lực khác nhau | `NEEDS_REVIEW` |
+| **Cần người kiểm tra lại** (`NEEDS_HUMAN_REVIEW`) | Thiếu trường bắt buộc, hoặc AI trích xuất sai/bịa dẫn chứng dù đã thử lại tối đa số lượt | `NEEDS_REVIEW` |
+
+> Nếu toàn bộ thông tin bắt buộc đều được xác minh hợp lệ, không có mâu thuẫn nội tại và khớp hoàn toàn với dữ liệu đối tác trong PostgreSQL, hợp đồng được kết luận **`CLEAN`** (Sạch).
+
+</details>
+
+---
+
+## 2. Kiến trúc & Cách hoạt động
+
+Hệ thống được tổ chức như một dây chuyền kiểm toán tự động gồm 6 công đoạn nối tiếp nhau. Để chạy mượt mà trên phần cứng giới hạn (GPU 4 GB VRAM, cửa sổ ngữ cảnh 4096 token), hệ thống **lọc đúng đoạn văn liên quan trước khi gửi cho AI** và **chia việc trích xuất cho 2 tác vụ nối tiếp** (tác vụ 1 đọc thông tin định danh các bên, tác vụ 2 đọc điều khoản tài chính/thời gian) thay vì nhồi toàn bộ hợp đồng vào một lần gọi.
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> UI["Streamlit UI<br/>(ui/streamlit_app.py)"]
-    UI -->|HTTP API| API["FastAPI Backend<br/>(/api/v1)"]
-    API -->|BackgroundTasks| AGENT["LangGraph Agent<br/>(Parse → Verify → Reconcile)"]
-    AGENT <-->|OpenAI-compatible API| LLM["Ollama Local LLM<br/>(frob/qwen3.5-instruct:4b)"]
-    API <--> DB[("PostgreSQL 16<br/>contracts, master_entities, audit_logs")]
-    API <--> VOL[("Volume uploads<br/>PDF / DOCX")]
+    A["1. Đọc tài liệu<br/>(PDF / DOCX + Bảng)"] --> B["2. Lọc ngữ cảnh<br/>(BM25 + Từ khóa)"]
+    B --> C["3. AI Trích xuất tuần tự<br/>(Định danh -> Điều khoản)"]
+    C --> D{"4. Kiểm chứng code thuần<br/>(Bằng chứng + Mâu thuẫn)"}
+    D -- "Trích sai / Thiếu bằng chứng" --> E["5. Hỏi lại đúng phần sai<br/>(Tối đa MAX_RETRIES)"]
+    E --> D
+    D -- "Đạt hoặc Hết lượt" --> F["6. Đối soát PostgreSQL<br/>& Xuất báo cáo Highlight"]
 ```
 
-### 2. Sơ đồ LangGraph StateGraph
+### Quy trình xử lý 6 bước (Làm gì & Vì sao)
 
-Sơ đồ dưới đây khớp trực tiếp với cấu trúc biên dịch trong [`app/agent/graph.py`](app/agent/graph.py):
+1. **Đọc tài liệu giữ nguyên cấu trúc bảng:**
+   - *Làm gì:* Đọc từng đoạn văn bản lẫn bảng biểu trong file `.docx` và `.pdf` theo đúng thứ tự xuất hiện; tự động loại bỏ các dòng tiêu đề/chân trang lặp lại giữa các trang trên tài liệu dài, đồng thời ghi nhớ số trang và loại khối (`đoạn văn` hay `bảng biểu`).
+   - *Vì sao:* Nhiều hợp đồng thực tế đặt tên công ty, mã số thuế hoặc bảng giá trong khung bảng. Nếu chỉ đọc văn bản thô sẽ bị mất dữ liệu, còn giữ nguyên tiêu đề lặp sẽ làm nhiễu tìm kiếm.
+2. **Lọc đoạn văn liên quan bằng công cụ tìm kiếm nhẹ (không tốn VRAM):**
+   - *Làm gì:* Đánh điểm các đoạn văn theo thuật toán khớp từ khóa truyền thống (BM25 kết hợp từ khóa pháp lý đặc trưng) để chọn ra đúng những đoạn liên quan tới thông tin các bên và những đoạn liên quan tới giá trị/thanh toán, kèm thêm 1 đoạn liền trước và liền sau để không đứt mạch nghĩa.
+   - *Vì sao:* Hợp đồng dài 10–15 trang (~6.000–19.000 token) sẽ làm tràn bộ nhớ ngữ cảnh 4096 token của mô hình nhỏ. Bước lọc giúp cắt hơn 90% phần chữ dư thừa mà vẫn giữ đủ thông tin cần đọc.
+3. **AI trích xuất tuần tự 2 phần nối tiếp:**
+   - *Làm gì:* Chạy lần lượt hai yêu cầu nhỏ trên cùng một mô hình AI: lượt 1 chỉ tìm thông tin định danh (Bên A, Bên B, MST, Người đại diện), lượt 2 chỉ tìm điều khoản (Giá trị, Ngày hiệu lực, Thanh toán), sau đó gộp kết quả lại với quy tắc phần nào chỉ được ghi đúng các trường thuộc quyền của mình.
+   - *Vì sao:* Chạy nối tiếp không gây tranh chấp VRAM trên GPU 4 GB, đồng thời giảm độ phức tạp của câu lệnh giúp mô hình 4B tập trung chính xác hơn vào từng nhóm thông tin.
+4. **Kiểm chứng bằng chứng & Phát hiện mâu thuẫn nội tại (100% code thuần):**
+   - *Làm gì:* Kiểm tra xem câu trích dẫn mà AI đưa ra có thực sự nằm trong tài liệu gốc hay không, giá trị trích xuất có khớp cả trong đoạn tài liệu gốc lẫn trong câu AI trích dẫn (chặn trường hợp AI cắt cụt câu trích dẫn để lách kiểm tra), và kiểm tra xem các con số/tỷ lệ `%` trong điều khoản thanh toán có chính xác tuyệt đối không. Song song, quét toàn văn xem cùng một hợp đồng có ghi hai mức tiền, hai mã số thuế hoặc hai ngày hiệu lực khác nhau ở các điều khoản khác nhau hay không.
+   - *Vì sao:* Đây là hàng rào chống ảo giác quan trọng nhất. Nếu đoạn bằng chứng đạt chuẩn, hệ thống mới tính ra **số trang thực tế** và **vị trí từ đầu–cuối** để bôi sáng trên giao diện (tuyệt đối không tin số trang do AI tự đoán).
+5. **Thử lại có mục tiêu (Targeted Retry):**
+   - *Làm gì:* Nếu trường nào bị gắn lỗi bằng chứng chưa khớp hoặc thiếu trích dẫn, hệ thống chỉ gửi yêu cầu hỏi lại **đúng tác vụ phụ trách trường đó**, nói rõ lỗi gặp phải và nhắc AI trả về trống (`null`) nếu tài liệu thực sự không có. Lặp tối đa theo cấu hình (`MAX_RETRIES`, mặc định 2 lần).
+   - *Vì sao:* Không cần chạy lại cả hợp đồng tốn thời gian, đồng thời tránh hiện tượng AI "cố bịa cho có" khi thông tin thực sự bị khuyết.
+6. **Đối soát cơ sở dữ liệu & Lưu vết báo cáo:**
+   - *Làm gì:* Chỉ sử dụng những trường **đã vượt qua bước kiểm chứng** để tra cứu trong bảng đối tác PostgreSQL (theo mã số thuế, sau đó đối chiếu tên, người đại diện và hạn mức hợp đồng). Nếu một trường bắt buộc không xác minh được sau khi hết lượt thử lại, hệ thống chuyển sang cảnh báo cần người xem lại thay vì kết luận liều. Toàn bộ lịch sử xử lý từng bước được lưu lại để phục vụ tra cứu và giải trình.
 
-```mermaid
-flowchart TD
-    START([START]) --> parse_node["parse_node<br/>(Đọc PDF/DOCX thành chunks)"]
-    parse_node --> extract_node["extract_node<br/>(LLM trích xuất 7 trường + quote)"]
-    extract_node --> verify_citation_node["verify_citation_node<br/>(Kiểm chứng quote & value-in-quote)"]
+### Các thành phần chính trong mã nguồn
 
-    verify_citation_node -->|"retry: còn field lỗi<br/>& ENABLE_RETRY=true<br/>& retry_count < MAX_RETRIES"| retry_extraction_node["retry_extraction_node<br/>(Chỉ hỏi lại field lỗi, tăng retry_count)"]
-    retry_extraction_node --> verify_citation_node
+| Thành phần | Vai trò chính (người dùng cần biết) | Thư mục / Tệp mã nguồn |
+| :--- | :--- | :--- |
+| **Đọc tài liệu PDF & Word** | Trích đoạn văn, bảng biểu theo thứ tự, lọc đầu/chân trang lặp | [`app/parsing/document_parser.py`](app/parsing/document_parser.py) |
+| **Bộ lọc ngữ cảnh BM25** | Chọn lọc đúng đoạn văn cần đọc cho từng nhóm trường, giới hạn kích thước nhắc lệnh | [`app/retrieval/context_router.py`](app/retrieval/context_router.py) |
+| **Trích xuất bằng AI** | Giao tiếp chuẩn OpenAI (hỗ trợ Ollama nội bộ & Gemini API), tự động sửa lỗi định dạng JSON | [`app/llm/client.py`](app/llm/client.py), [`app/extraction/extractor.py`](app/extraction/extractor.py) |
+| **Kiểm chứng trích dẫn** | Chuẩn hóa tiền/ngày/MST/tên công ty, so khớp bằng chứng, chống cắt cụt câu và tính vị trí từ để bôi sáng | [`app/guardrails/normalizers.py`](app/guardrails/normalizers.py), [`app/guardrails/citation_verifier.py`](app/guardrails/citation_verifier.py) |
+| **Phát hiện mâu thuẫn nội tại** | Quét chéo nhiều đoạn văn để bắt lỗi cùng một hợp đồng ghi hai giá trị mâu thuẫn | [`app/guardrails/conflict_detector.py`](app/guardrails/conflict_detector.py) |
+| **Bộ đối soát cơ sở dữ liệu** | So khớp thông tin đã xác minh với bảng đối tác trong PostgreSQL và sinh cảnh báo | [`app/reconciliation/engine.py`](app/reconciliation/engine.py) |
+| **Điều phối luồng Agent** | Kết nối các bước đọc → lọc → trích → kiểm → thử lại → đối soát bằng đồ thị trạng thái | [`app/agent/graph.py`](app/agent/graph.py), [`app/agent/nodes.py`](app/agent/nodes.py) |
+| **API Backend & Database** | Tiếp nhận file, chạy xử lý nền bất đồng bộ, lưu vết kết quả vào PostgreSQL | [`app/api/routes.py`](app/api/routes.py), [`app/db/models.py`](app/db/models.py) |
+| **Giao diện web Streamlit** | Tải lên hợp đồng, xem bảng trường thông tin, highlight ngữ cảnh trích dẫn và lịch sử chạy | [`ui/streamlit_app.py`](ui/streamlit_app.py), [`ui/formatters.py`](ui/formatters.py) |
 
-    verify_citation_node -->|"reconcile: không còn lỗi,<br/>ENABLE_VERIFIER=false,<br/>ENABLE_RETRY=false,<br/>hoặc retry_count >= MAX_RETRIES"| reconcile_db_node["reconcile_db_node<br/>(Gom NEEDS_HUMAN_REVIEW & đối soát PostgreSQL)"]
+---
 
-    reconcile_db_node --> generate_report_node["generate_report_node<br/>(Tổng hợp report & overall_result)"]
-    generate_report_node --> END([END])
+## 3. Hướng dẫn cài đặt & Chạy thực tế
+
+### Yêu cầu chuẩn bị
+
+- **Docker Desktop** (khuyên dùng để khởi chạy trọn bộ PostgreSQL + Backend + Giao diện web chỉ với một lệnh).
+- **LLM Backend:**
+  - *Chạy nội bộ (Local, miễn phí):* Cài [Ollama](https://ollama.com/) trên máy và tải sẵn mô hình `ollama pull frob/qwen3.5-instruct:4b` (hoặc `qwen3.5:4b`). Khuyến nghị GPU từ 4 GB VRAM trở lên.
+  - *Chạy qua API đám mây (tùy chọn):* Có thể cấu hình trực tiếp API tương thích OpenAI (ví dụ Gemini API) trong tệp `.env` nếu không muốn chạy mô hình trên máy.
+- *Nếu chạy chế độ phát triển cục bộ (không dùng Docker cho API/UI):* Python 3.11+ và một phiên bản PostgreSQL 16.
+
+### Cách 1: Khởi chạy nhanh toàn bộ bằng Docker Compose (Khuyên dùng)
+
+**Bước 1:** Sao chép mã nguồn và tạo tệp cấu hình môi trường:
+
+```bash
+git clone https://github.com/anh1650000/codoveragsy-project.git
+cd codoveragsy-project
+cp .env.example .env
 ```
 
----
+*(Trên Windows PowerShell dùng `Copy-Item .env.example .env`)*
 
-## Yêu cầu cài đặt & Môi trường thử nghiệm
+**Bước 2:** Kiểm tra Ollama đã bật trên máy chủ (hoặc bỏ qua nếu bạn dùng tùy chọn container Ollama ở Bước 3):
 
-- **Docker Desktop** (hỗ trợ Docker Compose v2).
-- **Ollama** cài trực tiếp trên máy chủ và đã pull model:
-  ```bash
-  ollama pull frob/qwen3.5-instruct:4b
-  ```
-- **Model và phần cứng phát triển thực tế:**
-  - Model LLM: `frob/qwen3.5-instruct:4b` (qua endpoint OpenAI-compatible của Ollama).
-  - Phần cứng tham chiếu: CPU Intel Core i5-11400H, 24 GB RAM, GPU NVIDIA RTX 3050 Laptop 4 GB VRAM.
+```bash
+ollama pull frob/qwen3.5-instruct:4b
+```
 
----
+**Bước 3:** Dựng toàn bộ dịch vụ (`postgres`, tự động nạp dữ liệu đối tác mẫu `db-init`, `api` và giao diện `ui`):
 
-## Chạy nhanh bằng Docker Compose
+```bash
+docker compose up --build
+```
 
-1. **Clone repository và tạo file cấu hình `.env`:**
-   ```bash
-   git clone https://github.com/anh1650000/codoveragsy-project.git
-   cd codoveragsy-project
-   cp .env.example .env
-   ```
-   *(Trên Windows PowerShell dùng `Copy-Item .env.example .env`)*
+> **Lưu ý:** Nếu bạn không cài sẵn Ollama trên máy chính mà muốn Docker chạy luôn dịch vụ Ollama trong container, hãy sửa `DOCKER_LLM_BASE_URL=http://ollama:11434/v1` trong `.env` và chạy:
+> `docker compose --profile ollama up --build`
 
-2. **Đảm bảo Ollama đang chạy trên máy chủ và đã có model:**
-   ```bash
-   ollama list
-   ```
+**Bước 4:** Truy cập hệ thống:
+- **Giao diện người dùng (Streamlit):** `http://localhost:8501`
+- **Tài liệu API tương tác (Swagger UI):** `http://localhost:8000/docs`
+- **Kiểm tra trạng thái dịch vụ:** `http://localhost:8000/api/v1/healthz`
 
-3. **Khởi động toàn bộ hệ thống (PostgreSQL + khởi tạo/seed DB + API + UI):**
-   ```bash
-   docker compose up --build
-   ```
-   - Giao diện Streamlit UI: `http://localhost:8501`
-   - Tài liệu API (Swagger): `http://localhost:8000/docs`
-   - Health check API: `http://localhost:8000/api/v1/healthz`
+<details>
+<summary><b>Hướng dẫn thao tác nhanh trên giao diện Streamlit</b></summary>
 
-   *(Tùy chọn chạy Ollama trong Docker bằng compose profile:)*
-   ```bash
-   # Đổi DOCKER_LLM_BASE_URL=http://ollama:11434/v1 trong .env trước khi chạy
-   docker compose --profile ollama up --build
-   # Lần đầu cần pull model vào container ollama:
-   docker compose exec ollama ollama pull frob/qwen3.5-instruct:4b
-   ```
+1. Mở trình duyệt tại `http://localhost:8501`.
+2. Chọn tệp hợp đồng `.pdf` hoặc `.docx` (có thể thử ngay với các file mẫu trong `data/contracts/` hoặc `data/test_long/`) và bấm tải lên.
+3. Nhấn bắt đầu kiểm toán; giao diện sẽ tự động cập nhật tiến trình chạy nền từ API.
+4. Xem kết luận tổng quát (`CLEAN`, `NEEDS_REVIEW`, hoặc `DISCREPANCY_FOUND`), bảng chi tiết 7 trường thông tin kèm trạng thái xác minh, danh sách cảnh báo sai lệch/mâu thuẫn và bấm mở rộng **ngữ cảnh dẫn chứng được bôi sáng vàng** cùng số trang và vị trí từ.
+5. Bật tùy chọn hiển thị vết xử lý ở thanh bên để theo dõi từng bước quyết định của Agent.
 
----
+</details>
 
-## Cách dùng thử
+### Cách 2: Gọi trực tiếp qua REST API
 
-### Cách 1: Qua giao diện Streamlit UI
-1. Mở `http://localhost:8501`.
-2. Chọn một tệp hợp đồng mẫu trong `data/contracts/` (ví dụ `hd_001.pdf`, `hd_003.pdf` hoặc `hd_011.pdf`).
-3. Nhấn **Tải lên & Thẩm định** và chờ hệ thống polling trạng thái hoàn tất.
-4. Xem kết luận tổng thể (`CLEAN`, `NEEDS_REVIEW`, `DISCREPANCY_FOUND`), bảng 7 trường kèm trạng thái, danh sách `audit_items`, phần mở rộng xem trích dẫn nguồn (`quote`, trang/đoạn, điểm khớp) và `trace_log`.
+| Phương thức | Đường dẫn | Chức năng | Mã phản hồi chính |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/contracts/upload` | Tải tệp `.pdf` hoặc `.docx` (multipart form), kiểm tra định dạng & dung lượng | `201` (trả `contract_id`), `415` (sai định dạng), `413` (quá lớn) |
+| `POST` | `/api/v1/audit/process/{contract_id}` | Kích hoạt dây chuyền kiểm toán chạy nền | `202` (`PROCESSING`), `404` (không thấy ID), `503` (mất kết nối AI) |
+| `GET` | `/api/v1/audit/result/{contract_id}` | Lấy trạng thái, trường đã kiểm chứng và cảnh báo (thêm `?include_trace=true` để lấy nhật ký) | `200`, `404` |
+| `GET` | `/api/v1/healthz` | Kiểm tra tình trạng hoạt động của API và kết nối PostgreSQL | `200` |
 
-<!-- Chỗ chèn ảnh chụp màn hình kết quả mẫu:
-![Kết quả thẩm định CLEAN](docs/screenshots/02-result-clean.png)
-![Kết quả phát hiện sai lệch và quote](docs/screenshots/03-result-discrepancy.png)
--->
-
-### Cách 2: Qua Swagger UI hoặc `curl`
-- Mở `http://localhost:8000/docs` để thử trực tiếp 3 endpoint `/api/v1/contracts/upload`, `/api/v1/audit/process/{contract_id}`, `/api/v1/audit/result/{contract_id}`, hoặc dùng `curl`:
+<details>
+<summary><b>Ví dụ gọi API bằng curl & mẫu JSON kết quả rút gọn</b></summary>
 
 ```bash
 # 1. Tải hợp đồng lên
 curl -X POST http://localhost:8000/api/v1/contracts/upload \
   -F "file=@data/contracts/hd_001.pdf"
 
-# 2. Kích hoạt xử lý nền (thay {contract_id} bằng id vừa nhận)
+# 2. Chạy kiểm toán (giả sử contract_id nhận được là 1)
 curl -X POST http://localhost:8000/api/v1/audit/process/1
 
-# 3. Tra cứu kết quả kèm trace_log
+# 3. Xem kết quả kèm vết xử lý
 curl "http://localhost:8000/api/v1/audit/result/1?include_trace=true"
 ```
 
----
+Mẫu phản hồi khi hoàn tất (`status: "DONE"`):
 
-## Cấu hình `.env`
-
-Các biến chính trong [`.env.example`](.env.example):
-
-| Biến | Mặc định ví dụ | Ý nghĩa |
-|---|---|---|
-| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | `contracts` | Thông tin database cho container PostgreSQL |
-| `DATABASE_URL` | `postgresql+asyncpg://contracts:contracts@localhost:5432/contracts` | Chuỗi kết nối DB cho script chạy trực tiếp trên máy chủ |
-| `DOCKER_DATABASE_URL` | `postgresql+asyncpg://contracts:contracts@postgres:5432/contracts` | Chuỗi kết nối DB dùng bên trong container `api` và `db-init` |
-| `LLM_BASE_URL` | `http://localhost:11434/v1` | Endpoint Ollama cho script chạy trực tiếp trên máy chủ |
-| `DOCKER_LLM_BASE_URL` | `http://host.docker.internal:11434/v1` | Endpoint Ollama dùng bên trong container `api` (đổi sang `http://ollama:11434/v1` khi dùng `--profile ollama`) |
-| `LLM_MODEL` | `frob/qwen3.5-instruct:4b` | Tên model Ollama dùng để trích xuất |
-| `LLM_API_KEY` | `ollama` | API key cho client tương thích OpenAI |
-| `API_BASE_URL` | `http://localhost:8000` | Địa chỉ API cho UI hoặc `smoke_test.py` khi chạy trên máy chủ |
-| `DOCKER_API_BASE_URL` | `http://api:8000` | Địa chỉ API dùng bên trong container `ui` |
-| `CITATION_THRESHOLD` | `85` | Ngưỡng điểm khớp mờ tối thiểu cho trích dẫn (`0–100`) |
-| `NAME_MATCH_THRESHOLD` | `90` | Ngưỡng điểm khớp mờ tên công ty / người đại diện khi đối soát |
-| `NAME_SCORE_MARGIN` | `5.0` | Biên chênh lệch điểm tối thiểu để tránh gán nhầm tên công ty mơ hồ |
-| `MAX_RETRIES` | `2` | Số lần tối đa yêu cầu LLM trích xuất lại các trường lỗi |
-| `ENABLE_VERIFIER` | `true` | Bật/tắt `CitationVerifier` (phục vụ kiểm thử ablation) |
-| `ENABLE_RETRY` | `true` | Bật/tắt nhánh retry các trường lỗi trích dẫn |
-| `UPLOAD_DIR` / `DOCKER_UPLOAD_DIR` | `./data/uploads` / `/app/data/uploads` | Thư mục lưu tệp tải lên |
-| `MAX_UPLOAD_MB` | `10` | Giới hạn dung lượng tệp tải lên (MB) |
-| `UI_POLL_INTERVAL_SECONDS` | `2` | Chu kỳ polling kết quả (giây) |
-| `UI_POLL_TIMEOUT_SECONDS` | `600` | Thời gian chờ tối đa trên UI (giây) |
-| `SMOKE_TEST_TIMEOUT_SECONDS` | `600` | Thời gian chờ tối đa của `scripts/smoke_test.py` (giây) |
-
----
-
-## Cấu trúc thư mục
-
-```text
-├── app/
-│   ├── main.py              # Khởi tạo ứng dụng FastAPI
-│   ├── core/config.py       # Đọc cấu hình từ biến môi trường / .env
-│   ├── api/                 # Routes /api/v1 và dependency injection
-│   ├── db/                  # SQLAlchemy models, repository, session, seed dữ liệu
-│   ├── parsing/             # Đọc PDF (pdfplumber) và DOCX (python-docx)
-│   ├── llm/                 # OpenAI-compatible client và prompt trích xuất/retry
-│   ├── extraction/          # Pydantic schema và extractor có retry lỗi JSON
-│   ├── guardrails/          # Normalizers tiếng Việt/quốc tế và CitationVerifier
-│   ├── reconciliation/      # Rule-based ReconciliationEngine cho Bên B
-│   └── agent/               # LangGraph state, nodes và StateGraph
-├── ui/
-│   ├── streamlit_app.py     # Giao diện Streamlit tối thiểu (thin HTTP client)
-│   ├── api_client.py        # Wrapper gọi API qua httpx
-│   └── formatters.py        # Hàm thuần định dạng nhãn, màu trạng thái, vị trí
-├── scripts/
-│   ├── generate_dataset.py  # Sinh hợp đồng mẫu và ground truth JSON
-│   ├── smoke_test.py        # Kiểm tra nhanh stack đang chạy qua HTTP
-│   ├── run_graph.py         # Chạy graph trực tiếp qua CLI
-│   ├── run_eval.py          # Đánh giá extraction, verifier và đối soát
-│   └── check_llm_speed.py   # Đo tốc độ sinh token của model
-├── data/
-│   ├── contracts/           # Hợp đồng mẫu (dữ liệu giả)
-│   └── ground_truth/        # Đáp án JSON tương ứng từng hợp đồng mẫu
-├── tests/                   # Bộ unit test và integration test bằng pytest
-├── Dockerfile               # Multi-stage Dockerfile cho api và ui
-├── docker-compose.yml       # PostgreSQL, db-init, api, ui (+ profile ollama)
-├── requirements.txt         # Thư viện cho API/backend
-├── requirements-ui.txt      # Thư viện gọn nhẹ cho Streamlit UI
-└── .env.example             # Mẫu cấu hình môi trường
+```json
+{
+  "contract_id": 1,
+  "status": "DONE",
+  "overall_result": "DISCREPANCY_FOUND",
+  "retry_count": 0,
+  "fields": [
+    {
+      "name": "party_b_tax_code",
+      "value": "0312345678",
+      "quote": "Mã số thuế: 0312345678",
+      "status": "VERIFIED",
+      "match_score": 100.0,
+      "page": 1,
+      "chunk_id": 3,
+      "token_start": 42,
+      "token_end": 46
+    }
+  ],
+  "audit_items": [
+    {
+      "error_type": "VALUE_OVER_LIMIT",
+      "field_name": "contract_value",
+      "extracted_value": "2000000000",
+      "expected_value": "1000000000",
+      "detail": "Giá trị hợp đồng vượt hạn mức tối đa của đối tác"
+    }
+  ]
+}
 ```
 
----
+</details>
 
-## Kiểm thử (Testing)
+### Cách 3: Chạy phát triển cục bộ (CLI không cần giao diện)
 
-### Chạy bộ unit & integration test (không cần Ollama hay PostgreSQL chạy ngoài)
+Thích hợp để kiểm thử nhanh dây chuyền Agent hoặc chạy bộ test tự động trên máy:
+
 ```bash
+# 1. Tạo môi trường ảo và cài thư viện
+python -m venv .venv
+# Windows: .venv\Scripts\activate  |  Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt -r requirements-ui.txt
-pytest -q
-```
 
-### Chạy smoke test qua HTTP trên stack Docker đang chạy
-```bash
+# 2. Chạy toàn bộ 87 unit/integration tests
+pytest -q
+
+# 3. Chạy thử toàn bộ dây chuyền trên 1 file hợp đồng mẫu (không cần bật API/UI)
+python scripts/run_graph.py data/contracts/hd_001.pdf
+
+# 4. Hoặc chạy bài kiểm tra đầu-cuối (kèm ghi PostgreSQL) khi API đang bật
 python scripts/smoke_test.py --file data/contracts/hd_001.pdf
 ```
 
+### Cấu hình môi trường (`.env`)
+
+Sao chép từ [`.env.example`](.env.example). Các nhóm tham số chính:
+
+| Nhóm cấu hình | Biến môi trường | Giá trị mặc định | Ý nghĩa |
+| :--- | :--- | :--- | :--- |
+| **Kết nối LLM** | `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | `http://localhost:11434/v1` / `frob/qwen3.5-instruct:4b` | Địa chỉ và tên mô hình AI (dùng chung chuẩn OpenAI cho cả Ollama lẫn API đám mây) |
+| **Ngữ cảnh & Suy luận** | `LLM_NUM_CTX`, `LLM_TEMPERATURE` | `4096` / `0.0` | Kích thước cửa sổ ngữ cảnh (đặt `0` khi dùng API đám mây) và độ ngẫu nhiên bằng 0 để ổn định kết quả |
+| **Ngưỡng kiểm chứng** | `CITATION_THRESHOLD`, `NAME_MATCH_THRESHOLD` | `85` / `90` | Ngưỡng điểm tối thiểu (0–100) để chấp nhận câu trích dẫn khớp nguyên văn và khớp tên đối tác |
+| **Cơ chế an toàn** | `ENABLE_VERIFIER`, `ENABLE_RETRY`, `MAX_RETRIES` | `true` / `true` / `2` | Bật/tắt bộ kiểm chứng chống ảo giác và số lượt hỏi lại tối đa nếu AI trích sai |
+| **Định tuyến & Tách tác vụ** | `ENABLE_CONTEXT_ROUTER`, `ROUTER_MAX_TOKENS`, `ENABLE_MULTI_AGENT` | `true` / `1800` / `true` | Bật/tắt bộ lọc BM25 (giới hạn 1800 token/lượt) và chế độ chia 2 tác vụ nối tiếp |
+| **Dữ liệu & Lưu trữ** | `DATABASE_URL`, `UPLOAD_DIR`, `MAX_UPLOAD_MB` | `.../contracts` / `./data/uploads` / `20` | Chuỗi kết nối PostgreSQL, thư mục lưu file tải lên và dung lượng tối đa cho phép (MB) |
+
+<details>
+<summary><b>Cấu trúc thư mục dự án</b></summary>
+
+```text
+codoveragsy-project/
+├── app/
+│   ├── agent/           # Điều phối luồng LangGraph (trạng thái, các bước xử lý, đồ thị)
+│   ├── api/             # FastAPI endpoints và xử lý tác vụ nền
+│   ├── core/            # Đọc cấu hình .env và thiết lập log chuẩn
+│   ├── db/              # Bảng PostgreSQL (SQLAlchemy async) & dữ liệu đối tác mẫu
+│   ├── extraction/      # Định nghĩa cấu trúc dữ liệu ra và bộ gọi LLM trích xuất
+│   ├── guardrails/      # Chuẩn hóa tiếng Việt, kiểm chứng trích dẫn, phát hiện mâu thuẫn
+│   ├── llm/             # Client chuẩn OpenAI và mẫu câu lệnh (prompts) cho từng tác vụ
+│   ├── parsing/         # Đọc PDF/DOCX kèm cấu trúc bảng và lọc đầu/chân trang lặp
+│   ├── reconciliation/  # Bộ đối soát thuần code với PostgreSQL
+│   └── retrieval/       # Bộ lọc ngữ cảnh lai (BM25 + từ khóa + cửa sổ ngữ cảnh)
+├── data/
+│   ├── contracts/       # 12 hợp đồng mẫu DEV (PDF/DOCX) + đáp án chuẩn tại ground_truth/
+│   ├── test/            # 18 hợp đồng kiểm thử độc lập (LaTeX, gồm kịch bản mâu thuẫn)
+│   └── test_long/       # 8 hợp đồng dài 11 trang có bảng biểu & đầu/chân trang lặp
+├── docs/                # Lộ trình kỹ thuật, sơ đồ đồ thị trạng thái và biểu đồ thực nghiệm
+├── scripts/             # Sinh dữ liệu mẫu, chạy benchmark đánh giá, vẽ biểu đồ, kiểm tra nhanh
+├── tests/               # 87 unit & integration tests (dùng LLM giả lập để chạy nhanh & ổn định)
+├── ui/                  # Giao diện web Streamlit và bộ định dạng hiển thị highlight
+├── docker-compose.yml   # Điều phối Postgres, Seed DB, API, UI (và profile Ollama tùy chọn)
+└── .env.example         # Mẫu biến môi trường an toàn (không chứa khóa bí mật)
+```
+
+</details>
+
 ---
 
-## Dữ liệu mẫu
+## 4. Kết quả thực nghiệm & Đánh giá hệ thống
 
-Toàn bộ tên công ty, mã số thuế, người đại diện và nội dung hợp đồng trong `app/db/seed_data.py`, `data/contracts/` và `data/ground_truth/` **hoàn toàn là dữ liệu giả**, được sinh tự động bằng [`scripts/generate_dataset.py`](scripts/generate_dataset.py) để phục vụ kiểm thử và đối chiếu tự động, không chứa thông tin thật của bất kỳ cá nhân hay tổ chức nào.
+Toàn bộ thí nghiệm được chạy thực tế trên phần cứng giới hạn (**GPU 4 GB VRAM, cửa sổ ngữ cảnh 4096 token**) với 4 tập dữ liệu khác nhau: tập **DEV** (12 hợp đồng 1–2 trang), tập **TEST** độc lập (18 hợp đồng có tình huống mâu thuẫn nội tại), tập **TEST_LONG** (8 hợp đồng dài 11 trang ~19.000 token kèm bảng biểu và tiêu đề lặp), và **10 hợp đồng thực tế dạng văn bản** thu thập ngoài đời (loại bỏ 1 file PDF dạng ảnh quét chưa hỗ trợ OCR).
+
+### Tóm tắt hiệu quả kiến trúc đầy đủ so với phương án cơ bản
+
+*Một tác vụ chạy thẳng toàn văn bản (`Single-Agent cơ bản`) bị sập hoàn toàn khi gặp hợp đồng dài, trong khi kiến trúc đầy đủ (`Lọc ngữ cảnh + Tách 2 tác vụ + Kiểm chứng`) đạt độ chính xác 100% trên mọi tập dữ liệu.*
+
+| Tập dữ liệu | Single-Agent cơ bản (nhồi toàn văn bản) | Hệ thống đầy đủ (BM25 + 2 tác vụ nối tiếp + Kiểm chứng) | Thời gian xử lý trung vị |
+| :--- | :---: | :---: | :---: |
+| **DEV** (12 file ngắn) | 100% hoàn thành · 100% kết luận đúng | **100%** hoàn thành · **100%** kết luận đúng | `43.92s` / hợp đồng |
+| **TEST** (18 file + mâu thuẫn) | 100% hoàn thành · 100% kết luận đúng | **100%** hoàn thành · **100%** kết luận đúng *(bắt 2/2 ca mâu thuẫn, 0% báo giả)* | `46.12s` / hợp đồng |
+| **TEST_LONG** (8 file dài 11 trang) | **0.0%** *(8/8 lỗi tràn bộ nhớ 4096 token)* | **100%** hoàn thành · **100%** kết luận đúng *(giảm ~91% token, giữ 100% thông tin cần đọc)* | `63.81s` / hợp đồng |
+| **Hợp đồng thật** (10 file hợp lệ) | **80.0%** *(2 file lớn bị tràn bộ nhớ 4096 token)* | **100%** *(xử lý mượt cả 2 file lớn & đọc thêm bảng Word tăng số trường xác minh)* | `41.65s` / hợp đồng |
+
+![So sánh phương án cơ bản và hệ thống đầy đủ](docs/charts/03_v1_vs_v2_e2e_comparison.png)
+
+![So sánh khả năng đọc bảng và xử lý file lớn trên hợp đồng thực tế](docs/charts/05_real_contracts_v1_vs_v2.png)
+
+### So sánh mô hình AI nội bộ (4B, 9B) và mô hình đám mây (Gemini 3.5 Flash Lite)
+
+*Bật bộ kiểm chứng bằng code giúp mô hình 4B nhỏ gọn chạy trên GPU 4 GB đạt độ tin cậy tương đương mô hình lớn hoặc mô hình đám mây mà không để lọt trường hợp báo "Sạch" giả.*
+
+| Cấu hình mô hình (trên TEST + TEST_LONG) | Hoàn thành | Kết luận cuối đúng | Tỷ lệ báo `CLEAN` giả | Thời gian trung vị (P90) |
+| :--- | :---: | :---: | :---: | :---: |
+| **Qwen 3.5 Instruct 4B** — *Không bộ kiểm chứng* | 69.23% | 69.23% | 0.0% *(do lỗi tràn ngữ cảnh)* | `41.18s` (`53.08s`) |
+| **Qwen 3.5 Instruct 4B** — *Hệ thống đầy đủ* | **100.0%** | **100.0%** | **0.0%** | `47.01s` (`65.46s`) |
+| **Qwen 3.5 4B** — *Hệ thống đầy đủ* *(cứu từ bản trần 80.77%)* | **100.0%** | **100.0%** | **0.0%** | `54.04s` (`70.68s`) |
+| **Qwen 3.5 9B** *(mẫu đối chứng 12 file)* — *Chạy trần* | 100.0% | 83.33% | **20.0%** | `138.68s` (`157.71s`) |
+| **Gemini 3.5 Flash Lite** *(Cloud API)* — *Chạy trần* | 100.0% | 92.31% | **9.09%** *(2/22 ca)* | `6.87s` (`13.15s`) |
+| **Gemini 3.5 Flash Lite** *(Cloud API)* — *Hệ thống đầy đủ* | **100.0%** | **100.0%** | **0.0%** | `10.66s` (`17.37s`) |
+
+![Đường biên đánh đổi Độ chính xác và Độ trễ giữa các mô hình](docs/charts/04_pareto_frontier_models.png)
+
+### Kiểm thử chịu tải (Stress Test) hàng rào chống ảo giác & Hiệu quả lọc ngữ cảnh
+
+*Bài kiểm tra tiêm 1.827 lỗi giả lập chứng minh hàng rào code chặn sạch các ca cắt cụt bằng chứng và sai số liệu, đồng thời không bắt oan bất kỳ ca đúng nào (`0.0%` cảnh báo giả).*
+
+- **Chặn cắt cụt câu trích dẫn:** Tăng tỷ lệ phát hiện từ `91.1%` lên `94.1%` (chặn tuyệt đối 100% ca cắt bỏ phần chứa giá trị).
+- **Chặn sai 1 ký tự / con số (`wrong_value_1digit`):** Chặn 100% trường hợp sai số tiền, ngày tháng hoặc tỷ lệ phần trăm trong điều khoản thanh toán (tổng tỷ lệ phát hiện đạt `86.2%`; các ca lọt đều là đổi 1 chữ cái không mang nghĩa số học trong đoạn chữ tự do).
+- **Chặn lỗi ngữ nghĩa & cấu trúc (bịa câu, gán nhầm số, thiếu trích dẫn):** Tăng từ `93.8%` lên `95.0%`.
+- **Hiệu quả lọc ngữ cảnh BM25 trên hợp đồng 11 trang:** Cắt giảm khoảng `91%` lượng chữ đầu vào (từ ~`19.056` token xuống còn `1.665` token cho phần định danh và `1.751` token cho phần điều khoản) mà vẫn giữ nguyên **`100%` (55/55)** đoạn văn chứa đáp án đúng.
+
+![Hiệu quả phát hiện ảo giác trên 1827 ca tiêm lỗi](docs/charts/01_stress_v1_vs_v2.png)
+
+![Hiệu quả giảm lượng chữ đầu vào và giữ đủ ngữ cảnh của bộ lọc BM25](docs/charts/02_retrieval_reduction_recall.png)
+
+<details>
+<summary><b>Ghi chú tái lập kết quả thực nghiệm</b></summary>
+
+- Bộ test tự động (`pytest -q`, 87 bài test) chạy hoàn toàn bằng dữ liệu và LLM giả lập nên cho kết quả tức thì (~11 giây) và ổn định trên mọi máy không cần GPU.
+- Để tự chạy lại toàn bộ benchmark đo đạc với Ollama thật trên máy, sử dụng kịch bản trong [`scripts/run_eval_v2.py`](scripts/run_eval_v2.py) và [`scripts/plot_v2_comparison.py`](scripts/plot_v2_comparison.py) (thư mục lưu kết quả thô `data/eval/` đã được đưa vào `.gitignore` để giữ kho mã sạch gọn, còn 5 biểu đồ tổng hợp được lưu công khai tại `docs/charts/`).
+
+</details>
 
 ---
 
-## Design Decisions
+## 5. Quyết định thiết kế & Giới hạn hiện tại
 
-### 1. Vì sao chọn LangGraph?
+### Tại sao thiết kế theo hướng này?
 
-Hàm tuần tự hoàn toàn khả thi cho bài toán này. Tuy nhiên, nếu viết bằng hàm tuần tự, mình phải tự quản lý số lần retry, đảm bảo khi retry chỉ gọi lại các trường lỗi, ghi trace log rõ ràng, và có cơ chế khôi phục trạng thái khi lỗi xảy ra ở bước retry hoặc lỗi file. `StateGraph` không phức tạp hơn đáng kể, nhưng quản lý state tập trung và tường minh, nên dễ kiểm soát hơn khi số bước và số nhánh tăng lên. Vì vậy, chọn `StateGraph` cho bài toán nhỏ này là một sự đánh đổi giữa độ phức tạp hiện tại và khả năng mở rộng sau này, chứ không phải lựa chọn tối ưu nhất.
+- **Lọc ngữ cảnh bằng BM25 thay vì Vector Embedding:** Với hợp đồng tiếng Việt chứa nhiều mã số thuế, ngày tháng và tên riêng viết tắt, tìm kiếm từ khóa chính xác (BM25 + từ khóa pháp lý) bám sát chuỗi ký tự tốt hơn và hoàn toàn **không chiếm thêm VRAM** của GPU 4 GB.
+- **Chạy tuần tự 2 tác vụ trích xuất thay vì song song:** Trên card đồ họa 4 GB VRAM, chạy đồng thời 2 yêu cầu tới Ollama sẽ gây nghẽn hàng đợi hoặc tràn bộ nhớ. Chạy nối tiếp giúp ổn định tuyệt đối và hỗ trợ hỏi lại đúng phần bị lỗi.
+- **Tách rạch ròi vai trò AI và Code:** AI rất giỏi đọc hiểu ngôn ngữ tự nhiên lộn xộn trong hợp đồng, nhưng hay sai khi làm phép so sánh chặt chẽ. Để code thuần xử lý toàn bộ khâu chuẩn hóa số liệu, kiểm tra bằng chứng và đối soát giúp hệ thống dễ giải thích, dễ kiểm thử và sửa lỗi dự đoán được.
 
-### 2. Vì sao kiểm chứng bằng code thuần?
+### Giới hạn hiện tại
 
-Dùng confidence hoặc LLM thứ hai để kiểm tra đều không đáng tin, vì cả hai đều do chính LLM sinh ra. Confidence dựa trên xác suất sinh token nên không ổn định, thay đổi giữa các lần chạy, và LLM vẫn có thể bịa kết quả với mức tự tin cao. Nếu dùng LLM thứ hai, hệ thống có nguy cơ đồng thuận sai: khi cả hai mô hình cùng ảo giác và cho cùng một kết quả sai, phép so sánh đồng thuận vẫn trả về "đúng". Về mặt logic, A ↔ B cho kết quả 1 khi hai vế cùng giá trị, nên 0 ↔ 0 cho kết quả 1. Vì vậy, kiểm chứng bằng `quote` và `value-in-quote` dựa trên văn bản gốc, không phụ thuộc vào việc các mô hình có đồng ý với nhau hay không.
-
-### 3. Vì sao giới hạn số lần retry?
-
-Mỗi lần retry là một lượt gọi LLM chạy local nên tốn thời gian đáng kể. Nếu không giới hạn, khi LLM không tìm được giá trị đúng, pipeline có thể lặp mãi và không bao giờ kết thúc. Với các field vẫn lỗi sau khi hết số lần thử, tiếp tục thử thường chỉ lặp lại cùng kết quả, nên đánh dấu `NEEDS_HUMAN_REVIEW` để con người kiểm tra là cách an toàn hơn.
-
-Số 2 là giá trị khởi đầu. Mình chọn nó để cân bằng giữa thời gian chạy trên máy cá nhân và khả năng sửa được lỗi. Con số này chưa được kiểm chứng, nó sẽ được so sánh với các cấu hình khác để xác định giá trị phù hợp.
-
----
-
-## Known Limitations
-
-- Chỉ hỗ trợ tệp PDF có lớp văn bản (text layer) và DOCX; PDF dạng ảnh quét (scan/OCR) nằm ngoài phạm vi.
-- Chỉ áp dụng cho ngữ cảnh hợp đồng và cố định 7 trường thông tin trích xuất.
-- Chưa hỗ trợ xử lý hàng loạt nhiều hợp đồng đồng thời trong một lượt.
-- `CitationVerifier` chỉ chứng minh được *giá trị xuất hiện trong đoạn trích dẫn đã khớp*, chưa chứng minh được đoạn văn đó có đúng ngữ nghĩa gán cho trường đang xét hay không (đã ghi nhận ca kiểm thử minh họa trong `tests/test_citation_verifier.py`).
-- Chạy model kích thước nhỏ (`frob/qwen3.5-instruct:4b`) cục bộ trên laptop 4 GB VRAM nên thời gian xử lý mỗi hợp đồng chậm (có thể mất vài phút tùy độ dài và số lần retry).
-- Bộ dữ liệu mẫu hiện tại là dữ liệu tự sinh ở quy mô nhỏ (12 tệp gắn ground truth trong tập phát triển).
-
----
-
-## Kết quả đánh giá
-
-Cập nhật sau khi có số liệu thực nghiệm.
+- **Chưa hỗ trợ PDF dạng ảnh quét (Scan OCR):** Nếu tệp PDF chỉ là ảnh chụp không có lớp chữ (như `contract_001.pdf` trong tập thu thập thực tế), bộ đọc văn bản hiện tại chưa thể bóc tách chữ và cần tích hợp thêm bước OCR (như PaddleOCR hoặc Tesseract) ở giai đoạn sau.
+- **Giới hạn ở cấu trúc một Bên A – một Bên B:** Sơ đồ dữ liệu hiện tại tối ưu cho hợp đồng song phương phổ biến; hợp đồng ba bên hoặc nhiều phụ lục tách rời giá trị theo từng đợt phức tạp cần mở rộng thêm trường trích xuất.
+- **Nhạy cảm với lỗi đổi chữ cái đơn lẻ trong văn xuôi dài:** Ở điều khoản thanh toán viết hoàn toàn bằng chữ tự do (không có con số hay `%`), phép so khớp mờ ở ngưỡng 85 vẫn có thể bỏ qua lỗi sai 1 ký tự không làm thay đổi con số.
 
 ---
 
 ## Giấy phép
 
-Phát hành theo giấy phép [MIT License](LICENSE).
+Dự án được phát hành theo giấy phép **MIT** — bạn có thể tự do tham khảo, chỉnh sửa và sử dụng cho mục đích học tập hoặc phát triển tiếp.
