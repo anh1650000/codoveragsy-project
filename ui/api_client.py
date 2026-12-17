@@ -109,3 +109,30 @@ def fetch_audit_result(
             f"Không lấy được kết quả ({response.status_code}): {_extract_error_detail(response)}"
         )
     return response.json()
+
+
+def fetch_contract_preview(
+    base_url: str,
+    contract_id: int,
+    field_name: str | None = None,
+    client: httpx.Client | None = None,
+) -> dict:
+    """Lấy bản xem trước toàn văn tài liệu kèm highlight Quote & Value từ API."""
+    url = f"{base_url.rstrip('/')}/api/v1/contracts/{contract_id}/preview"
+    params = {"field_name": field_name} if field_name else None
+    timeout = httpx.Timeout(connect=10.0, read=60.0, write=10.0, pool=10.0)
+
+    try:
+        if client is not None:
+            response = client.get(url, params=params, timeout=timeout)
+        else:
+            with httpx.Client(timeout=timeout) as local_client:
+                response = local_client.get(url, params=params)
+    except httpx.HTTPError as error:
+        raise ApiClientError(f"Lỗi kết nối khi tải bản xem trước tài liệu: {error}") from error
+
+    if response.status_code >= 400:
+        raise ApiClientError(
+            f"Không tải được bản xem trước ({response.status_code}): {_extract_error_detail(response)}"
+        )
+    return response.json()

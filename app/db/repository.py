@@ -105,6 +105,18 @@ class ContractRepository:
         await self.session.refresh(contract)
         return contract
 
+    async def update_trace_log(
+        self,
+        contract_id: int,
+        trace_log: list[dict[str, Any]],
+    ) -> None:
+        """Cập nhật tức thời trace_log khi từng node LangGraph hoàn thành để UI theo dõi tiến độ."""
+        contract = await self.get_contract(contract_id)
+        if contract is None:
+            return
+        contract.trace_log = list(trace_log)
+        await self.session.commit()
+
     async def reset_for_reprocess(self, contract_id: int) -> Contract | None:
         """Dọn dẹp kết quả cũ và chuyển hợp đồng về PROCESSING để thẩm định lại."""
         contract = await self.get_contract(contract_id)

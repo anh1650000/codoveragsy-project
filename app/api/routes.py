@@ -13,6 +13,7 @@ from app.api.deps import get_db_session
 from app.core.config import get_setting
 from app.db.repository import ContractRepository
 from app.db.session import get_session_factory
+from app.parsing.document_preview import build_document_preview
 
 router = APIRouter(prefix="/api/v1")
 
@@ -53,8 +54,49 @@ async def run_audit_pipeline(contract_id: int) -> None:
             graph = build_contract_audit_graph(master_entities=master_entities)
             initial_state = make_initial_state(contract.file_path, contract_id=contract_id)
 
-            # Chạy graph trong thread pool để tránh block event loop của FastAPI
-            final_state = await asyncio.to_thread(graph.invoke, initial_state)
+            # Stream từng bước hoàn thành của graph qua asyncio.Queue để ghi DB theo thời gian thực,
+            # giúp UI hiển thị chính xác bước đang chạy thay vì đứng yên suốt quá trình xử lý.
+            loop = asyncio.get_running_loop()
+            queue: asyncio.Queue[tuple[str, object]] = asyncio.Queue()
+
+            def _run_graph_stream() -> None:
+                try:
+                    for update in graph.stream(initial_state, stream_mode="updates"):
+                        loop.call_soon_threadsafe(queue.put_nowait, ("update", update))
+                except Exception as stream_err:
+                    loop.call_soon_threadsafe(queue.put_nowait, ("error", stream_err))
+                finally:
+                    loop.call_soon_threadsafe(queue.put_nowait, ("done", None))
+
+            worker_task = asyncio.create_task(asyncio.to_thread(_run_graph_stream))
+            final_state: dict = dict(initial_state)
+
+            try:
+                while True:
+                    event_type, payload = await queue.get()
+                    if event_type == "update" and isinstance(payload, dict):
+                        for _node_name, node_output in payload.items():
+                            if not isinstance(node_output, dict):
+                                continue
+                            for key, value in node_output.items():
+                                if key == "trace_log":
+                                    # trace_log dùng reducer nối dồn (operator.add) trong LangGraph
+                                    existing = list(final_state.get("trace_log") or [])
+                                    existing.extend(list(value or []))
+                                    final_state["trace_log"] = existing
+                                else:
+                                    final_state[key] = value
+                        await repo.update_trace_log(
+                            contract_id, list(final_state.get("trace_log") or [])
+                        )
+                    elif event_type == "error":
+                        if isinstance(payload, BaseException):
+                            raise payload
+                        raise RuntimeError(str(payload))
+                    elif event_type == "done":
+                        break
+            finally:
+                await worker_task
 
             verified_fields = [
                 vf.model_dump(mode="json")
@@ -227,6 +269,39 @@ async def get_audit_result(
         result["trace_log"] = details["trace_log"]
 
     return result
+
+
+@router.get("/contracts/{contract_id}/preview")
+async def get_contract_preview(
+    contract_id: int,
+    field_name: str | None = Query(default=None, description="Lọc chỉ tô sáng một trường cụ thể"),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict:
+    """Kết xuất bản xem trước đầy đủ PDF/DOCX kèm tô sáng 2 màu cho Quote và Value."""
+    repo = ContractRepository(session)
+    contract = await repo.get_contract(contract_id)
+    if contract is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Không tìm thấy hợp đồng với ID {contract_id}.",
+        )
+
+    file_path = Path(contract.file_path)
+    if not file_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Không tìm thấy tệp gốc trên máy chủ cho hợp đồng ID {contract_id}.",
+        )
+
+    details = await repo.get_contract_with_details(contract_id)
+    fields = details["fields"] if details else []
+
+    return await asyncio.to_thread(
+        build_document_preview,
+        file_path,
+        fields,
+        selected_field=field_name,
+    )
 
 
 @router.get("/healthz")

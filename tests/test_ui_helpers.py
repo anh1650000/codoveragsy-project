@@ -6,22 +6,27 @@ import pytest
 from ui.api_client import (
     ApiClientError,
     fetch_audit_result,
+    fetch_contract_preview,
     trigger_audit_process,
     upload_contract_file,
 )
 from ui.formatters import (
     build_field_rows,
+    build_live_progress_state,
     format_audit_items,
     format_elapsed,
     format_field_name,
     format_location,
     format_match_score,
     format_overall_result,
+    format_token_span,
     format_value,
     get_api_base_url,
     get_poll_config,
     get_status_cell_css,
     map_field_status,
+    render_highlighted_evidence_html,
+    render_live_progress_html,
 )
 
 
@@ -150,3 +155,97 @@ def test_api_client_raises_clear_error_on_http_failure():
     client = httpx.Client(transport=httpx.MockTransport(handler))
     with pytest.raises(ApiClientError, match="Ollama không khả dụng"):
         trigger_audit_process("http://api:8000", 1, client=client)
+
+
+def test_token_span_and_highlighted_evidence_html_escape():
+    assert format_token_span(None, None) == "-"
+    assert format_token_span(12, 19) == "tokens [12, 19)"
+
+    assert render_highlighted_evidence_html(None) == ""
+    rendered = render_highlighted_evidence_html(
+        {
+            "before": "hợp đồng <test> ",
+            "match": "mã số thuế: 0310000001",
+            "after": " & hiệu lực",
+        }
+    )
+    assert "<mark" in rendered
+    assert "mã số thuế: 0310000001" in rendered
+    assert "&lt;test&gt;" in rendered
+    assert "&amp; hiệu lực" in rendered
+
+    conflict_rows = format_audit_items(
+        [
+            {
+                "error_type": "INTERNAL_CONFLICT",
+                "field_name": "contract_value",
+                "extracted_value": "500000000",
+                "expected_value": None,
+                "detail": "Mâu thuẫn nội tại",
+            }
+        ]
+    )
+    assert "INTERNAL_CONFLICT" in conflict_rows[0]["Loại cảnh báo"]
+
+
+def test_dual_color_evidence_highlight_and_live_progress():
+    rendered_dual = render_highlighted_evidence_html(
+        {
+            "before": "Điều 2: ",
+            "match": "Mã số thuế: 0310000001.",
+            "after": " (bên B)",
+        },
+        value="0310000001",
+    )
+    assert "#fef08a" in rendered_dual
+    assert "#86efac" in rendered_dual
+    assert "0310000001" in rendered_dual
+
+    # 1. Trạng thái ban đầu chưa có node hoàn tất
+    s0 = build_live_progress_state([], elapsed=2.0)
+    assert 0.0 < s0["progress"] < 0.2
+    assert s0["completed_count"] == 0
+    assert s0["steps"][0]["status"] == "active"
+
+    # 2. Đã qua parse + route + party_extraction -> đang chạy contract_terms
+    partial_trace = [
+        {"node": "parse_node", "ts": "2026-01-01T00:00:01+00:00", "summary": "Đã tách 20 chunks", "decision": "next"},
+        {"node": "route_context_node", "ts": "2026-01-01T00:00:02+00:00", "summary": "Giảm 90% tokens", "decision": "next"},
+        {"node": "party_extraction_node", "ts": "2026-01-01T00:00:10+00:00", "summary": "Xong 4 trường định danh", "decision": "next"},
+    ]
+    s_mid = build_live_progress_state(partial_trace, elapsed=11.0)
+    assert s_mid["completed_count"] == 3
+    assert s_mid["steps"][3]["status"] == "active"
+    assert s_mid["steps"][0]["summary"] == "Đã tách 20 chunks"
+
+    # 3. Khi có targeted_retry_node thì kích hoạt bước kiểm chứng lại + ghi nhận retry_count
+    retry_trace = partial_trace + [
+        {"node": "contract_terms_extraction_node", "ts": "", "summary": "Xong 3 trường", "decision": ""},
+        {"node": "merge_extractions_node", "ts": "", "summary": "Đã ghép", "decision": ""},
+        {"node": "verify_citation_node", "ts": "", "summary": "1 lỗi", "decision": "retry"},
+        {"node": "targeted_retry_node", "ts": "", "summary": "Hỏi lại contract_value", "decision": "retry #1"},
+    ]
+    s_retry = build_live_progress_state(retry_trace, elapsed=19.0)
+    assert s_retry["retry_count"] == 1
+    verify_step = next(st for st in s_retry["steps"] if st["node"] == "verify_citation_node")
+    assert verify_step["status"] == "active"
+
+    html_panel = render_live_progress_html(s_retry, elapsed=19.0)
+    assert "cg-pulse-dot" in html_panel
+    assert "19s" in html_panel
+    assert "Hỏi lại contract_value" in html_panel
+
+
+def test_api_client_fetch_contract_preview():
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/v1/contracts/7/preview"
+        assert request.url.params.get("field_name") == "contract_value"
+        return httpx.Response(
+            200,
+            json={"file_type": "pdf", "total_pages": 1, "pages": [{"page": 1, "matched_fields": ["contract_value"]}]},
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    res = fetch_contract_preview("http://api:8000", 7, field_name="contract_value", client=client)
+    assert res["file_type"] == "pdf"
+    assert res["pages"][0]["matched_fields"] == ["contract_value"]
