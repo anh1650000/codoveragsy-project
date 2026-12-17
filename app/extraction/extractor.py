@@ -8,7 +8,12 @@ from openai import OpenAI
 from pydantic import ValidationError
 
 from app.extraction.schema import ExtractedField, RawExtraction, VerifiedField
-from app.llm.client import get_llm_client, get_llm_model
+from app.llm.client import (
+    get_llm_client,
+    get_llm_model,
+    get_llm_num_ctx,
+    get_llm_temperature,
+)
 from app.llm.prompts import build_extraction_messages, build_retry_extraction_messages
 
 
@@ -29,27 +34,51 @@ def _clean_json_text(text: str) -> str:
     return cleaned.strip()
 
 
+def _build_chat_kwargs(
+    *,
+    model: str,
+    messages: list[dict[str, str]],
+    temperature: float,
+    num_ctx: int | None,
+) -> dict:
+    """Tạo tham số gọi Chat Completions; chỉ truyền extra_body khi có num_ctx."""
+    kwargs: dict = {
+        "model": model,
+        "messages": messages,
+        "temperature": temperature,
+        "response_format": {"type": "json_object"},
+    }
+    if num_ctx is not None:
+        kwargs["extra_body"] = {"options": {"num_ctx": int(num_ctx)}}
+    return kwargs
+
+
 def extract_fields(
     chunks: Sequence[dict[str, int | None | str]],
     client: OpenAI | None = None,
     model: str | None = None,
     max_retries: int = 2,
+    temperature: float | None = None,
+    num_ctx: int | None = None,
 ) -> tuple[RawExtraction, list[str]]:
     """Gọi LLM và xác thực JSON với Pydantic, hỗ trợ retry tối đa max_retries lần."""
     if max_retries < 0:
         raise ValueError("max_retries không được âm")
     llm_client = client or get_llm_client()
     llm_model = model or get_llm_model()
+    resolved_temp = get_llm_temperature() if temperature is None else float(temperature)
+    resolved_num_ctx = get_llm_num_ctx() if num_ctx is None else num_ctx
     raw_outputs: list[str] = []
     validation_error: str | None = None
 
     for attempt in range(max_retries + 1):
-        response = llm_client.chat.completions.create(
+        kwargs = _build_chat_kwargs(
             model=llm_model,
             messages=build_extraction_messages(chunks, validation_error),
-            temperature=0,
-            response_format={"type": "json_object"},
+            temperature=resolved_temp,
+            num_ctx=resolved_num_ctx,
         )
+        response = llm_client.chat.completions.create(**kwargs)
         raw_output = response.choices[0].message.content or ""
         raw_outputs.append(raw_output)
         try:
@@ -73,6 +102,8 @@ def extract_retry_fields(
     client: OpenAI | None = None,
     model: str | None = None,
     max_retries: int = 2,
+    temperature: float | None = None,
+    num_ctx: int | None = None,
 ) -> tuple[dict[str, ExtractedField], list[str]]:
     """Chỉ gọi LLM trích xuất lại các trường lỗi và validate từng trường bằng ExtractedField."""
     if max_retries < 0:
@@ -82,17 +113,20 @@ def extract_retry_fields(
 
     llm_client = client or get_llm_client()
     llm_model = model or get_llm_model()
+    resolved_temp = get_llm_temperature() if temperature is None else float(temperature)
+    resolved_num_ctx = get_llm_num_ctx() if num_ctx is None else num_ctx
     target_names = [field.name for field in failed_fields]
     raw_outputs: list[str] = []
     validation_error: str | None = None
 
     for attempt in range(max_retries + 1):
-        response = llm_client.chat.completions.create(
+        kwargs = _build_chat_kwargs(
             model=llm_model,
             messages=build_retry_extraction_messages(chunks, failed_fields, validation_error),
-            temperature=0,
-            response_format={"type": "json_object"},
+            temperature=resolved_temp,
+            num_ctx=resolved_num_ctx,
         )
+        response = llm_client.chat.completions.create(**kwargs)
         raw_output = response.choices[0].message.content or ""
         raw_outputs.append(raw_output)
         try:

@@ -14,5 +14,14 @@
   "expected_overall_result": "DISCREPANCY_FOUND",
   "expected_audit_error_types": [
     "ENTITY_NOT_FOUND"
-  ]
+  ],
+  "gold_quotes": {
+    "party_a_name": "BÊN A: Công ty TNHH Giải pháp Mekong",
+    "party_b_name": "BÊN B: Công ty TNHH Sao Biển",
+    "party_b_tax_code": "Mã số thuế: 0399999999.",
+    "party_b_legal_representative": "Người đại diện: Mai Hoàng Phúc.",
+    "contract_value": "Giá trị hợp đồng: 500.000.000 VNĐ.",
+    "effective_date": "Hôm nay, 10-04-2026, các bên gồm:",
+    "payment_terms": "Thời hạn thanh toán: 30 ngày từ khi nhận đủ hồ sơ."
+  }
 }

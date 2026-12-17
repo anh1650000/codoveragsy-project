@@ -1,0 +1,29 @@
+{
+  "file": "test_004.pdf",
+  "template": "T2",
+  "template_seen_in_dev": true,
+  "scenario": "WRONG_TAX_CODE",
+  "conflicting_info": false,
+  "fields": {
+    "party_a_name": "Công ty TNHH Giải pháp Mekong",
+    "party_b_name": "Công ty Cổ phần Bình Minh",
+    "party_b_tax_code": "0370000004",
+    "party_b_legal_representative": "Trần Quốc Bảo",
+    "contract_value": 650000000,
+    "effective_date": "2026-09-15",
+    "payment_terms": "Thanh toán chia làm 02 đợt: đợt 1 tạm ứng 40% sau khi ký, đợt 2 thanh toán 60% sau nghiệm thu."
+  },
+  "gold_quotes": {
+    "party_a_name": "BÊN A: Công ty TNHH Giải pháp Mekong",
+    "party_b_name": "BÊN B: Công ty Cổ phần Bình Minh",
+    "party_b_tax_code": "Mã số thuế: 0370000004.",
+    "party_b_legal_representative": "Người đại diện: Trần Quốc Bảo.",
+    "contract_value": "Giá trị hợp đồng: VND 650.000.000.",
+    "effective_date": "Hôm nay, 15/09/2026, các bên gồm:",
+    "payment_terms": "Thanh toán chia làm 02 đợt: đợt 1 tạm ứng 40% sau khi ký, đợt 2 thanh toán 60% sau nghiệm thu."
+  },
+  "expected_overall_result": "DISCREPANCY_FOUND",
+  "expected_audit_error_types": [
+    "IDENTITY_MISMATCH"
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "file": "test_005.pdf",
+  "template": "T4_TABULAR",
+  "template_seen_in_dev": false,
+  "scenario": "WRONG_TAX_CODE",
+  "conflicting_info": false,
+  "fields": {
+    "party_a_name": "Công ty TNHH Giải pháp Mekong",
+    "party_b_name": "Công ty Cổ phần Đại Việt",
+    "party_b_tax_code": "0370000005",
+    "party_b_legal_representative": "Phạm Hoàng Long",
+    "contract_value": 650000000,
+    "effective_date": "2026-11-18",
+    "payment_terms": "Thời hạn thanh toán: 30 ngày làm việc kể từ khi nhận đủ hóa đơn tài chính hợp lệ."
+  },
+  "gold_quotes": {
+    "party_a_name": "BÊN A: Công ty TNHH Giải pháp Mekong",
+    "party_b_name": "BÊN B: Công ty Cổ phần Đại Việt",
+    "party_b_tax_code": "Mã số thuế: 0370000005-001.",
+    "party_b_legal_representative": "Người đại diện: Phạm Hoàng Long.",
+    "contract_value": "Giá trị hợp đồng: 650.000.000 đồng (Bằng chữ: 650 triệu đồng).",
+    "effective_date": "Ngày hiệu lực: 2026-11-18.",
+    "payment_terms": "Thời hạn thanh toán: 30 ngày làm việc kể từ khi nhận đủ hóa đơn tài chính hợp lệ."
+  },
+  "expected_overall_result": "DISCREPANCY_FOUND",
+  "expected_audit_error_types": [
+    "IDENTITY_MISMATCH"
+  ]
+}

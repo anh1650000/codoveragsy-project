@@ -1,0 +1,29 @@
+{
+  "file": "test_013.pdf",
+  "template": "T2",
+  "template_seen_in_dev": true,
+  "scenario": "UNKNOWN_ENTITY",
+  "conflicting_info": false,
+  "fields": {
+    "party_a_name": "Công ty TNHH Giải pháp Mekong",
+    "party_b_name": "Công ty TNHH Công nghệ Hải Đăng",
+    "party_b_tax_code": "0388888801",
+    "party_b_legal_representative": "Trần Nhật Quang",
+    "contract_value": 650000000,
+    "effective_date": "2026-05-18",
+    "payment_terms": "Thanh toán chia làm 02 đợt: đợt 1 tạm ứng 40% sau khi ký, đợt 2 thanh toán 60% sau nghiệm thu."
+  },
+  "gold_quotes": {
+    "party_a_name": "BÊN A: Công ty TNHH Giải pháp Mekong",
+    "party_b_name": "BÊN B: Công ty TNHH Công nghệ Hải Đăng",
+    "party_b_tax_code": "Mã số thuế: 0388888801.",
+    "party_b_legal_representative": "Người đại diện: Trần Nhật Quang.",
+    "contract_value": "Giá trị hợp đồng: VND 650.000.000.",
+    "effective_date": "Hôm nay, 18/05/2026, các bên gồm:",
+    "payment_terms": "Thanh toán chia làm 02 đợt: đợt 1 tạm ứng 40% sau khi ký, đợt 2 thanh toán 60% sau nghiệm thu."
+  },
+  "expected_overall_result": "DISCREPANCY_FOUND",
+  "expected_audit_error_types": [
+    "ENTITY_NOT_FOUND"
+  ]
+}

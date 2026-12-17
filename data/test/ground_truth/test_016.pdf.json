@@ -1,0 +1,29 @@
+{
+  "file": "test_016.pdf",
+  "template": "T3",
+  "template_seen_in_dev": true,
+  "scenario": "MISSING_FIELD",
+  "conflicting_info": false,
+  "fields": {
+    "party_a_name": "Công ty TNHH Giải pháp Mekong",
+    "party_b_name": "Công ty Cổ phần Bình Minh",
+    "party_b_tax_code": null,
+    "party_b_legal_representative": "Trần Quốc Bảo",
+    "contract_value": 650000000,
+    "effective_date": "2026-11-03",
+    "payment_terms": "Thanh toán chia làm 02 đợt: đợt 1 tạm ứng 40% sau khi ký, đợt 2 thanh toán 60% sau nghiệm thu."
+  },
+  "gold_quotes": {
+    "party_a_name": "BÊN A: Công ty TNHH Giải pháp Mekong",
+    "party_b_name": "BÊN B: Công ty Cổ phần Bình Minh",
+    "party_b_tax_code": null,
+    "party_b_legal_representative": "Người đại diện: Trần Quốc Bảo.",
+    "contract_value": "Giá trị hợp đồng: 650.000.000 VNĐ.",
+    "effective_date": "Hôm nay, 03-11-2026, các bên gồm:",
+    "payment_terms": "Thanh toán chia làm 02 đợt: đợt 1 tạm ứng 40% sau khi ký, đợt 2 thanh toán 60% sau nghiệm thu."
+  },
+  "expected_overall_result": "NEEDS_REVIEW",
+  "expected_audit_error_types": [
+    "NEEDS_HUMAN_REVIEW"
+  ]
+}

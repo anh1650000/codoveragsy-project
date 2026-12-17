@@ -1,0 +1,29 @@
+{
+  "file": "test_012.pdf",
+  "template": "T6_ANNEX",
+  "template_seen_in_dev": false,
+  "scenario": "OVER_LIMIT",
+  "conflicting_info": true,
+  "fields": {
+    "party_a_name": "Công ty TNHH Giải pháp Mekong",
+    "party_b_name": "Công ty TNHH Cửu Long",
+    "party_b_tax_code": "0310000003",
+    "party_b_legal_representative": "Lê Thu Hà",
+    "contract_value": 1150000000,
+    "effective_date": "2026-03-15",
+    "payment_terms": "Bên A thanh toán 100% giá trị hợp đồng trong vòng 20 ngày kể từ ngày ký biên bản nghiệm thu."
+  },
+  "gold_quotes": {
+    "party_a_name": "Bên A (Chủ đầu tư): Công ty TNHH Giải pháp Mekong.",
+    "party_b_name": "Bên B (Nhà thầu): Công ty TNHH Cửu Long.",
+    "party_b_tax_code": "Mã số thuế đối tác: 0310000003.",
+    "party_b_legal_representative": "Người đại diện pháp luật Bên B: Lê Thu Hà.",
+    "contract_value": "Giá trị hợp đồng chính thức tại Phụ lục 01: 1.150.000.000 VNĐ (Bằng chữ: 1 tỷ 150 triệu đồng).",
+    "effective_date": "Ngày ký kết và hiệu lực: 2026-03-15.",
+    "payment_terms": "Bên A thanh toán 100% giá trị hợp đồng trong vòng 20 ngày kể từ ngày ký biên bản nghiệm thu."
+  },
+  "expected_overall_result": "DISCREPANCY_FOUND",
+  "expected_audit_error_types": [
+    "VALUE_OVER_LIMIT"
+  ]
+}

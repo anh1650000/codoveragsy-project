@@ -12,5 +12,14 @@
     "payment_terms": "Bên A thanh toán trong vòng 15 ngày kể từ ngày nghiệm thu."
   },
   "expected_overall_result": "CLEAN",
-  "expected_audit_error_types": []
+  "expected_audit_error_types": [],
+  "gold_quotes": {
+    "party_a_name": "BÊN A: Công ty TNHH Giải pháp Mekong",
+    "party_b_name": "BÊN B: Công ty TNHH An Phát",
+    "party_b_tax_code": "Mã số thuế: 0310000001.",
+    "party_b_legal_representative": "Người đại diện: Nguyễn Minh Anh.",
+    "contract_value": "Giá trị hợp đồng: 500.000.000 đồng (bằng chữ: theo thỏa thuận của hai bên).",
+    "effective_date": "Hôm nay, ngày 2 tháng 4 năm 2026, các bên gồm:",
+    "payment_terms": "Bên A thanh toán trong vòng 15 ngày kể từ ngày nghiệm thu."
+  }
 }

@@ -14,5 +14,14 @@
   "expected_overall_result": "DISCREPANCY_FOUND",
   "expected_audit_error_types": [
     "VALUE_OVER_LIMIT"
-  ]
+  ],
+  "gold_quotes": {
+    "party_a_name": "BÊN A: Công ty TNHH Giải pháp Mekong",
+    "party_b_name": "BÊN B: Công ty TNHH Hưng Thịnh",
+    "party_b_tax_code": "Mã số thuế: 0310000007.",
+    "party_b_legal_representative": "Người đại diện: Bùi Thanh Tâm.",
+    "contract_value": "Giá trị hợp đồng: 1.450.000.000 đồng (bằng chữ: theo thỏa thuận của hai bên).",
+    "effective_date": "Hôm nay, ngày 8 tháng 10 năm 2026, các bên gồm:",
+    "payment_terms": "Bên A thanh toán trong vòng 15 ngày kể từ ngày nghiệm thu."
+  }
 }

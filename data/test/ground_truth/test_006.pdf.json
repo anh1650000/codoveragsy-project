@@ -1,0 +1,29 @@
+{
+  "file": "test_006.pdf",
+  "template": "T6_ANNEX",
+  "template_seen_in_dev": false,
+  "scenario": "WRONG_TAX_CODE",
+  "conflicting_info": true,
+  "fields": {
+    "party_a_name": "Công ty TNHH Giải pháp Mekong",
+    "party_b_name": "Công ty Cổ phần Gia Hưng",
+    "party_b_tax_code": "0370000006",
+    "party_b_legal_representative": "Đặng Thành Nam",
+    "contract_value": 650000000,
+    "effective_date": "2026-02-21",
+    "payment_terms": "Bên A thanh toán 100% giá trị hợp đồng trong vòng 20 ngày kể từ ngày ký biên bản nghiệm thu."
+  },
+  "gold_quotes": {
+    "party_a_name": "Bên A (Chủ đầu tư): Công ty TNHH Giải pháp Mekong.",
+    "party_b_name": "Bên B (Nhà thầu): Công ty Cổ phần Gia Hưng.",
+    "party_b_tax_code": "Mã số thuế đối tác: 0370000006.",
+    "party_b_legal_representative": "Người đại diện pháp luật Bên B: Đặng Thành Nam.",
+    "contract_value": "Giá trị hợp đồng chính thức tại Phụ lục 01: 650.000.000 VNĐ (Bằng chữ: 650 triệu đồng).",
+    "effective_date": "Ngày ký kết và hiệu lực: 21-02-2026.",
+    "payment_terms": "Bên A thanh toán 100% giá trị hợp đồng trong vòng 20 ngày kể từ ngày ký biên bản nghiệm thu."
+  },
+  "expected_overall_result": "DISCREPANCY_FOUND",
+  "expected_audit_error_types": [
+    "IDENTITY_MISMATCH"
+  ]
+}

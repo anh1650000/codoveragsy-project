@@ -1,0 +1,29 @@
+{
+  "file": "test_010.pdf",
+  "template": "T1",
+  "template_seen_in_dev": true,
+  "scenario": "OVER_LIMIT",
+  "conflicting_info": false,
+  "fields": {
+    "party_a_name": "Công ty TNHH Giải pháp Mekong",
+    "party_b_name": "Công ty Cổ phần Nam Phương",
+    "party_b_tax_code": "0310000010",
+    "party_b_legal_representative": "Phan Bảo Trân",
+    "contract_value": 2150000000,
+    "effective_date": "2026-10-09",
+    "payment_terms": "Thanh toán chia làm 02 đợt: đợt 1 tạm ứng 40% sau khi ký, đợt 2 thanh toán 60% sau nghiệm thu."
+  },
+  "gold_quotes": {
+    "party_a_name": "BÊN A: Công ty TNHH Giải pháp Mekong",
+    "party_b_name": "BÊN B: Công ty Cổ phần Nam Phương",
+    "party_b_tax_code": "Mã số thuế: 0310000010.",
+    "party_b_legal_representative": "Người đại diện: Phan Bảo Trân.",
+    "contract_value": "Giá trị hợp đồng: 2.150.000.000 đồng (Bằng chữ: 2 tỷ 150 triệu đồng).",
+    "effective_date": "Hôm nay, ngày 09 tháng 10 năm 2026, các bên gồm:",
+    "payment_terms": "Thanh toán chia làm 02 đợt: đợt 1 tạm ứng 40% sau khi ký, đợt 2 thanh toán 60% sau nghiệm thu."
+  },
+  "expected_overall_result": "DISCREPANCY_FOUND",
+  "expected_audit_error_types": [
+    "VALUE_OVER_LIMIT"
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "file": "test_011.pdf",
+  "template": "T5_MULTIPAGE_HEADER",
+  "template_seen_in_dev": false,
+  "scenario": "OVER_LIMIT",
+  "conflicting_info": false,
+  "fields": {
+    "party_a_name": "Công ty TNHH Giải pháp Mekong",
+    "party_b_name": "Công ty TNHH An Phát",
+    "party_b_tax_code": "0310000001",
+    "party_b_legal_representative": "Nguyễn Minh Anh",
+    "contract_value": 1850000000,
+    "effective_date": "2026-01-12",
+    "payment_terms": "Thời hạn thanh toán: 30 ngày làm việc kể từ khi nhận đủ hóa đơn tài chính hợp lệ."
+  },
+  "gold_quotes": {
+    "party_a_name": "Đơn vị Bên A: Công ty TNHH Giải pháp Mekong.",
+    "party_b_name": "Đơn vị Bên B: Công ty TNHH An Phát.",
+    "party_b_tax_code": "Mã số thuế Bên B là 0310000001.",
+    "party_b_legal_representative": "Đại diện theo pháp luật Bên B: Nguyễn Minh Anh.",
+    "contract_value": "Tổng giá trị hợp đồng trọn gói: 1 tỷ 850 triệu đồng.",
+    "effective_date": "Hợp đồng có hiệu lực kể từ ngày 12/01/2026.",
+    "payment_terms": "Thời hạn thanh toán: 30 ngày làm việc kể từ khi nhận đủ hóa đơn tài chính hợp lệ."
+  },
+  "expected_overall_result": "DISCREPANCY_FOUND",
+  "expected_audit_error_types": [
+    "VALUE_OVER_LIMIT"
+  ]
+}

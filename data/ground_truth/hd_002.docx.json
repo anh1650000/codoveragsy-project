@@ -12,5 +12,14 @@
     "payment_terms": "Thanh toán thành hai đợt sau khi bàn giao và nghiệm thu."
   },
   "expected_overall_result": "CLEAN",
-  "expected_audit_error_types": []
+  "expected_audit_error_types": [],
+  "gold_quotes": {
+    "party_a_name": "BÊN A: Công ty TNHH Giải pháp Mekong",
+    "party_b_name": "BÊN B: Công ty Cổ phần Bình Minh",
+    "party_b_tax_code": "Mã số thuế: 0310000002.",
+    "party_b_legal_representative": "Người đại diện: Trần Quốc Bảo.",
+    "contract_value": "Giá trị hợp đồng: VND 500.000.000.",
+    "effective_date": "Hôm nay, 03/05/2026, các bên gồm:",
+    "payment_terms": "Thanh toán thành hai đợt sau khi bàn giao và nghiệm thu."
+  }
 }

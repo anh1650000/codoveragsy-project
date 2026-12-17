@@ -1,0 +1,29 @@
+{
+  "file": "test_008.pdf",
+  "template": "T5_MULTIPAGE_HEADER",
+  "template_seen_in_dev": false,
+  "scenario": "WRONG_REPRESENTATIVE",
+  "conflicting_info": false,
+  "fields": {
+    "party_a_name": "Công ty TNHH Giải pháp Mekong",
+    "party_b_name": "Công ty Cổ phần Kim Thành",
+    "party_b_tax_code": "0310000008",
+    "party_b_legal_representative": "Đoàn Hữu Tín",
+    "contract_value": 650000000,
+    "effective_date": "2026-06-03",
+    "payment_terms": "Thời hạn thanh toán: 30 ngày làm việc kể từ khi nhận đủ hóa đơn tài chính hợp lệ."
+  },
+  "gold_quotes": {
+    "party_a_name": "Đơn vị Bên A: Công ty TNHH Giải pháp Mekong.",
+    "party_b_name": "Đơn vị Bên B: Công ty Cổ phần Kim Thành.",
+    "party_b_tax_code": "Mã số thuế Bên B là 0310000008-001.",
+    "party_b_legal_representative": "Đại diện theo pháp luật Bên B: Đoàn Hữu Tín.",
+    "contract_value": "Tổng giá trị hợp đồng trọn gói: 650 triệu đồng.",
+    "effective_date": "Hợp đồng có hiệu lực kể từ ngày ngày 03 tháng 06 năm 2026.",
+    "payment_terms": "Thời hạn thanh toán: 30 ngày làm việc kể từ khi nhận đủ hóa đơn tài chính hợp lệ."
+  },
+  "expected_overall_result": "DISCREPANCY_FOUND",
+  "expected_audit_error_types": [
+    "IDENTITY_MISMATCH"
+  ]
+}

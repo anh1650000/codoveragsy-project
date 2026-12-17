@@ -10,6 +10,7 @@ __pycache__/
 data/uploads/
 data/ollama/
 data/runs/
+data/eval/
 data/test_tmp/
 data/contracts/contract_00*.pdf
 *.log

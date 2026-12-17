@@ -14,5 +14,14 @@
   "expected_overall_result": "NEEDS_REVIEW",
   "expected_audit_error_types": [
     "NEEDS_HUMAN_REVIEW"
-  ]
+  ],
+  "gold_quotes": {
+    "party_a_name": "BÊN A: Công ty TNHH Giải pháp Mekong",
+    "party_b_name": "BÊN B: Công ty Cổ phần Bình Minh",
+    "party_b_tax_code": null,
+    "party_b_legal_representative": "Người đại diện: Trần Quốc Bảo.",
+    "contract_value": "Giá trị hợp đồng: 500.000.000 VNĐ.",
+    "effective_date": "Hôm nay, 13-07-2026, các bên gồm:",
+    "payment_terms": "Thời hạn thanh toán: 30 ngày từ khi nhận đủ hồ sơ."
+  }
 }

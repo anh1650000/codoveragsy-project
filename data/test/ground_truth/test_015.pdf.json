@@ -1,0 +1,29 @@
+{
+  "file": "test_015.pdf",
+  "template": "T6_ANNEX",
+  "template_seen_in_dev": false,
+  "scenario": "UNKNOWN_ENTITY",
+  "conflicting_info": false,
+  "fields": {
+    "party_a_name": "Công ty TNHH Giải pháp Mekong",
+    "party_b_name": "Công ty TNHH Đầu tư Thiên Long",
+    "party_b_tax_code": "0388888803",
+    "party_b_legal_representative": "Lê Minh Quân",
+    "contract_value": 650000000,
+    "effective_date": "2026-09-24",
+    "payment_terms": "Bên A thanh toán 100% giá trị hợp đồng trong vòng 20 ngày kể từ ngày ký biên bản nghiệm thu."
+  },
+  "gold_quotes": {
+    "party_a_name": "Bên A (Chủ đầu tư): Công ty TNHH Giải pháp Mekong.",
+    "party_b_name": "Bên B (Nhà thầu): Công ty TNHH Đầu tư Thiên Long.",
+    "party_b_tax_code": "Mã số thuế đối tác: 0388888803.",
+    "party_b_legal_representative": "Người đại diện pháp luật Bên B: Lê Minh Quân.",
+    "contract_value": "Giá trị hợp đồng chính thức tại Phụ lục 01: 650 triệu đồng.",
+    "effective_date": "Ngày ký kết và hiệu lực: September 24, 2026.",
+    "payment_terms": "Bên A thanh toán 100% giá trị hợp đồng trong vòng 20 ngày kể từ ngày ký biên bản nghiệm thu."
+  },
+  "expected_overall_result": "DISCREPANCY_FOUND",
+  "expected_audit_error_types": [
+    "ENTITY_NOT_FOUND"
+  ]
+}

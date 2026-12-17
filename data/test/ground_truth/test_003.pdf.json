@@ -1,0 +1,27 @@
+{
+  "file": "test_003.pdf",
+  "template": "T5_MULTIPAGE_HEADER",
+  "template_seen_in_dev": false,
+  "scenario": "CLEAN",
+  "conflicting_info": false,
+  "fields": {
+    "party_a_name": "Công ty TNHH Giải pháp Mekong",
+    "party_b_name": "Công ty TNHH Đông Á",
+    "party_b_tax_code": "0310000005",
+    "party_b_legal_representative": "Võ Ngọc Lan",
+    "contract_value": 650000000,
+    "effective_date": "2026-07-12",
+    "payment_terms": "Bên A thanh toán 100% giá trị hợp đồng trong vòng 20 ngày kể từ ngày ký biên bản nghiệm thu."
+  },
+  "gold_quotes": {
+    "party_a_name": "Đơn vị Bên A: Công ty TNHH Giải pháp Mekong.",
+    "party_b_name": "Đơn vị Bên B: Công ty TNHH Đông Á.",
+    "party_b_tax_code": "Mã số thuế Bên B là 0310000005.",
+    "party_b_legal_representative": "Đại diện theo pháp luật Bên B: Võ Ngọc Lan.",
+    "contract_value": "Tổng giá trị hợp đồng trọn gói: 650 triệu đồng.",
+    "effective_date": "Hợp đồng có hiệu lực kể từ ngày July 12, 2026.",
+    "payment_terms": "Bên A thanh toán 100% giá trị hợp đồng trong vòng 20 ngày kể từ ngày ký biên bản nghiệm thu."
+  },
+  "expected_overall_result": "CLEAN",
+  "expected_audit_error_types": []
+}

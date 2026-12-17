@@ -1,0 +1,2 @@
+# Thư viện phục vụ vẽ biểu đồ benchmark & đánh giá (tách riêng khỏi runtime API/UI)
+matplotlib>=3.9,<4.0

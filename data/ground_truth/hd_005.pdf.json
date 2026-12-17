@@ -14,5 +14,14 @@
   "expected_overall_result": "DISCREPANCY_FOUND",
   "expected_audit_error_types": [
     "IDENTITY_MISMATCH"
-  ]
+  ],
+  "gold_quotes": {
+    "party_a_name": "BÊN A: Công ty TNHH Giải pháp Mekong",
+    "party_b_name": "BÊN B: Công ty TNHH Đông Á",
+    "party_b_tax_code": "Mã số thuế: 0310000005.",
+    "party_b_legal_representative": "Người đại diện: Nguyễn Văn Lạ.",
+    "contract_value": "Giá trị hợp đồng: VND 500.000.000.",
+    "effective_date": "Hôm nay, 06/08/2026, các bên gồm:",
+    "payment_terms": "Thanh toán thành hai đợt sau khi bàn giao và nghiệm thu."
+  }
 }

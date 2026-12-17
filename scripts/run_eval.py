@@ -613,7 +613,322 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def _parse_float_list(raw: str) -> list[float]:
+    return [float(x.strip()) for x in raw.split(",") if x.strip()]
+
+
+def _parse_int_list(raw: str) -> list[int]:
+    return [int(x.strip()) for x in raw.split(",") if x.strip()]
+
+
+def _parse_optional_ctx_list(raw: str) -> list[int | None]:
+    out: list[int | None] = []
+    for item in raw.split(","):
+        s = item.strip().lower()
+        if not s:
+            continue
+        out.append(None if s in {"none", "default"} else int(s))
+    return out
+
+
+def _add_common_dataset_args(sub: argparse.ArgumentParser) -> None:
+    sub.add_argument("--dataset", choices=["dev", "test", "all"], default="all", help="Tập dữ liệu đánh giá.")
+    sub.add_argument("--only", default="", help="Chỉ chạy các tên file cách nhau bởi dấu phẩy (vd hd_001.pdf,test_001.pdf).")
+    sub.add_argument("--limit", type=int, default=None, help="Giới hạn số file mỗi lượt chạy.")
+    sub.add_argument("--run-id", default="", help="Tên thư mục lưu trong data/eval/<run_id> (mặc định theo timestamp).")
+
+
+def _add_common_llm_args(sub: argparse.ArgumentParser) -> None:
+    from app.llm.client import get_llm_model, get_llm_num_ctx, get_llm_temperature, get_llm_timeout_seconds
+
+    sub.add_argument("--model", default=get_llm_model(), help="Tên model Ollama.")
+    sub.add_argument("--temperature", type=float, default=get_llm_temperature(), help="Temperature LLM.")
+    sub.add_argument("--num-ctx", type=int, default=get_llm_num_ctx(), help="Context window num_ctx.")
+    sub.add_argument("--timeout", type=float, default=get_llm_timeout_seconds(), help="Timeout mỗi lần gọi LLM (giây).")
+
+
+def _resolve_run_dir(run_id: str) -> Path:
+    from scripts.eval_runner import EVAL_ROOT_DIR
+
+    rid = run_id.strip() or time.strftime("%Y%m%d_%H%M%S")
+    return EVAL_ROOT_DIR / rid
+
+
+def _run_subcommand_cli(argv: list[str]) -> None:
+    from app.core.config import get_setting
+    from scripts.eval_runner import (
+        collect_metadata,
+        generate_markdown_report,
+        load_dataset_entries,
+        load_real_contract_entries,
+        run_ablation_suite,
+        run_extract_cache,
+        run_grid_search_suite,
+        run_real_contracts_suite,
+        run_stress_suite,
+    )
+
+    parser = argparse.ArgumentParser(description="Khung đánh giá Tuần 7 (extract, grid-search, ablation, stress, real-contracts, report, all).")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    # 1. extract
+    p_ext = subparsers.add_parser("extract", help="Trích xuất first-pass và lưu cache theo từng file.")
+    _add_common_dataset_args(p_ext)
+    _add_common_llm_args(p_ext)
+    p_ext.add_argument("--temperatures", default="", help="Danh sách temperature cách nhau dấu phẩy (vd 0.0,0.2).")
+    p_ext.add_argument("--num-ctxs", default="", help="Danh sách num_ctx cách nhau dấu phẩy (vd 4096,8192).")
+    p_ext.add_argument("--force", action="store_true", help="Ghi đè cache đã có.")
+    p_ext.add_argument("--include-real", action="store_true", help="Chạy extract cache thêm cho 5 file hợp đồng thật.")
+
+    # 2. ablation
+    p_abl = subparsers.add_parser("ablation", help="Chạy so sánh 3 cấu hình (a), (b), (c) trên first-pass cache.")
+    _add_common_dataset_args(p_abl)
+    _add_common_llm_args(p_abl)
+    p_abl.add_argument("--citation-threshold", type=float, default=float(get_setting("CITATION_THRESHOLD", "85") or 85))
+    p_abl.add_argument("--name-threshold", type=float, default=float(get_setting("NAME_MATCH_THRESHOLD", "90") or 90))
+    p_abl.add_argument("--name-margin", type=float, default=float(get_setting("NAME_SCORE_MARGIN", "5.0") or 5.0))
+    p_abl.add_argument("--max-retries", type=int, default=int(get_setting("MAX_RETRIES", "2") or 2))
+    p_abl.add_argument("--live-retry", action="store_true", help="Cho phép gọi LLM cho nhánh retry của cấu hình (c) nếu chưa có cache.")
+
+    # 3. grid-search
+    p_grid = subparsers.add_parser("grid-search", help="Vét cạn tổ hợp tham số bằng vòng lặp lồng nhau.")
+    _add_common_dataset_args(p_grid)
+    _add_common_llm_args(p_grid)
+    p_grid.add_argument("--temperatures", default="", help="VD: 0.0,0.2")
+    p_grid.add_argument("--num-ctxs", default="", help="VD: 4096,8192")
+    p_grid.add_argument("--citation-thresholds", default="70,75,80,85,90,95")
+    p_grid.add_argument("--name-thresholds", default="80,85,90,95")
+    p_grid.add_argument("--name-margins", default="0,5,10")
+    p_grid.add_argument("--max-retries-list", default="0,1,2")
+    p_grid.add_argument("--live-retry", action="store_true", help="Gọi LLM thật khi max_retries > 0 (có cache).")
+
+    # 4. stress
+    p_str = subparsers.add_parser("stress", help="Stress test CitationVerifier bằng làm hỏng có kiểm soát (không gọi LLM).")
+    _add_common_dataset_args(p_str)
+    p_str.add_argument("--seed", type=int, default=42)
+
+    # 5. real-contracts
+    p_real = subparsers.add_parser("real-contracts", help="Chạy quan sát trên các hợp đồng thật chưa có ground truth.")
+    p_real.add_argument("--only", default="")
+    p_real.add_argument("--limit", type=int, default=None)
+    p_real.add_argument("--run-id", default="")
+    _add_common_llm_args(p_real)
+    p_real.add_argument("--citation-threshold", type=float, default=float(get_setting("CITATION_THRESHOLD", "85") or 85))
+    p_real.add_argument("--name-threshold", type=float, default=float(get_setting("NAME_MATCH_THRESHOLD", "90") or 90))
+    p_real.add_argument("--name-margin", type=float, default=float(get_setting("NAME_SCORE_MARGIN", "5.0") or 5.0))
+    p_real.add_argument("--max-retries", type=int, default=int(get_setting("MAX_RETRIES", "2") or 2))
+    p_real.add_argument("--live", action="store_true", help="Gọi LLM nếu chưa có cache cho các file thật.")
+
+    # 6. report
+    p_rep = subparsers.add_parser("report", help="Xuất report.md và sinh toàn bộ biểu đồ PNG vào <run_dir>/charts/.")
+    p_rep.add_argument("--run-dir", type=Path, required=True)
+
+    # 7. all
+    p_all = subparsers.add_parser("all", help="Chạy trọn bộ: (tuỳ chọn extract live) -> ablation -> grid-search -> stress -> (real) -> report + charts.")
+    _add_common_dataset_args(p_all)
+    _add_common_llm_args(p_all)
+    p_all.add_argument("--temperatures", default="", help="VD: 0.0,0.2")
+    p_all.add_argument("--num-ctxs", default="", help="VD: 4096,8192")
+    p_all.add_argument("--citation-threshold", type=float, default=float(get_setting("CITATION_THRESHOLD", "85") or 85))
+    p_all.add_argument("--name-threshold", type=float, default=float(get_setting("NAME_MATCH_THRESHOLD", "90") or 90))
+    p_all.add_argument("--name-margin", type=float, default=float(get_setting("NAME_SCORE_MARGIN", "5.0") or 5.0))
+    p_all.add_argument("--max-retries", type=int, default=int(get_setting("MAX_RETRIES", "2") or 2))
+    p_all.add_argument("--citation-thresholds", default="70,75,80,85,90,95")
+    p_all.add_argument("--name-thresholds", default="80,85,90,95")
+    p_all.add_argument("--name-margins", default="0,5,10")
+    p_all.add_argument("--max-retries-list", default="0,1,2")
+    p_all.add_argument("--live", action="store_true", help="Gọi LLM thật cho các file chưa có trong cache.")
+    p_all.add_argument("--include-real", action="store_true", help="Đánh giá thêm 5 file hợp đồng thật.")
+    p_all.add_argument("--seed", type=int, default=42)
+
+    args = parser.parse_args(argv)
+
+    if args.command == "report":
+        target = args.run_dir if args.run_dir.is_absolute() else ROOT / args.run_dir
+        out_md = generate_markdown_report(target)
+        print(f"Đã xuất báo cáo và biểu đồ tại: {out_md}")
+        return
+
+    only_list = [x.strip() for x in args.only.split(",") if x.strip()] if getattr(args, "only", "") else None
+    run_dir = _resolve_run_dir(getattr(args, "run_id", ""))
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.command == "real-contracts":
+        real_entries = load_real_contract_entries(only=only_list, limit=args.limit)
+        if args.live:
+            run_extract_cache(
+                entries=real_entries,
+                model=args.model,
+                temperature=args.temperature,
+                num_ctx=args.num_ctx,
+                timeout_seconds=args.timeout,
+            )
+        rows = run_real_contracts_suite(
+            entries=real_entries,
+            run_dir=run_dir,
+            model=args.model,
+            temperature=args.temperature,
+            num_ctx=args.num_ctx,
+            citation_threshold=args.citation_threshold,
+            name_match_threshold=args.name_threshold,
+            name_score_margin=args.name_margin,
+            max_retries=args.max_retries,
+            live_retry=args.live,
+            timeout_seconds=args.timeout,
+        )
+        print(f"Hoàn tất {len(rows)} file thật -> {run_dir / 'real_contracts_summary.csv'}")
+        return
+
+    entries = load_dataset_entries(args.dataset, only=only_list, limit=args.limit)
+    if not entries:
+        raise SystemExit("Không tìm thấy hồ sơ hợp lệ theo --dataset / --only.")
+
+    if args.command == "extract":
+        temps = _parse_float_list(args.temperatures) if args.temperatures else [args.temperature]
+        ctxs = _parse_optional_ctx_list(args.num_ctxs) if args.num_ctxs else [args.num_ctx]
+        target_entries = list(entries)
+        if args.include_real:
+            target_entries.extend(load_real_contract_entries(only=only_list, limit=args.limit))
+        for temp in temps:
+            for ctx in ctxs:
+                stats = run_extract_cache(
+                    entries=target_entries,
+                    model=args.model,
+                    temperature=temp,
+                    num_ctx=ctx,
+                    timeout_seconds=args.timeout,
+                    force=args.force,
+                )
+                print(f"Extract (t={temp}, ctx={ctx}): {stats}")
+        return
+
+    # Ghi metadata cho các lệnh đánh giá/tổng hợp
+    meta = collect_metadata(
+        run_id=run_dir.name,
+        model=getattr(args, "model", "none"),
+        temperature=getattr(args, "temperature", 0.0),
+        num_ctx=getattr(args, "num_ctx", None),
+        citation_threshold=getattr(args, "citation_threshold", 85.0),
+        name_match_threshold=getattr(args, "name_threshold", 90.0),
+        name_score_margin=getattr(args, "name_margin", 5.0),
+        max_retries=getattr(args, "max_retries", 2),
+        dataset_entries=entries,
+    )
+    (run_dir / "metadata.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    if args.command == "stress":
+        stress_rep = run_stress_suite(entries=entries, run_dir=run_dir, seed=args.seed)
+        out_md = generate_markdown_report(run_dir)
+        print(f"Hoàn tất Stress Test ({stress_rep['total_cases']} ca) -> {out_md}")
+        return
+
+    if args.command == "ablation":
+        summary = run_ablation_suite(
+            entries=entries,
+            run_dir=run_dir,
+            model=args.model,
+            temperature=args.temperature,
+            num_ctx=args.num_ctx,
+            citation_threshold=args.citation_threshold,
+            name_match_threshold=args.name_threshold,
+            name_score_margin=args.name_margin,
+            max_retries=args.max_retries,
+            live_retry=args.live_retry,
+            timeout_seconds=args.timeout,
+        )
+        out_md = generate_markdown_report(run_dir)
+        print(f"Hoàn tất Ablation -> {out_md} (thiếu cache: {len(summary['missing_cache_files'])})")
+        return
+
+    if args.command == "grid-search":
+        temps = _parse_float_list(args.temperatures) if args.temperatures else [args.temperature]
+        ctxs = _parse_optional_ctx_list(args.num_ctxs) if args.num_ctxs else [args.num_ctx]
+        rows = run_grid_search_suite(
+            entries=entries,
+            run_dir=run_dir,
+            model=args.model,
+            temperatures=temps,
+            num_ctxs=ctxs,
+            citation_thresholds=_parse_float_list(args.citation_thresholds),
+            name_thresholds=_parse_float_list(args.name_thresholds),
+            name_margins=_parse_float_list(args.name_margins),
+            max_retries_list=_parse_int_list(args.max_retries_list),
+            live_retry=args.live_retry,
+            timeout_seconds=args.timeout,
+        )
+        out_md = generate_markdown_report(run_dir)
+        print(f"Hoàn tất Grid Search ({len(rows)} dòng) -> {out_md}")
+        return
+
+    if args.command == "all":
+        temps = _parse_float_list(args.temperatures) if args.temperatures else [args.temperature]
+        ctxs = _parse_optional_ctx_list(args.num_ctxs) if args.num_ctxs else [args.num_ctx]
+        real_entries = load_real_contract_entries(only=only_list, limit=args.limit) if args.include_real else []
+
+        if args.live:
+            all_extract_targets = list(entries) + list(real_entries)
+            for temp in temps:
+                for ctx in ctxs:
+                    run_extract_cache(
+                        entries=all_extract_targets,
+                        model=args.model,
+                        temperature=temp,
+                        num_ctx=ctx,
+                        timeout_seconds=args.timeout,
+                    )
+
+        run_stress_suite(entries=entries, run_dir=run_dir, seed=args.seed)
+        run_ablation_suite(
+            entries=entries,
+            run_dir=run_dir,
+            model=args.model,
+            temperature=args.temperature,
+            num_ctx=args.num_ctx,
+            citation_threshold=args.citation_threshold,
+            name_match_threshold=args.name_threshold,
+            name_score_margin=args.name_margin,
+            max_retries=args.max_retries,
+            live_retry=args.live,
+            timeout_seconds=args.timeout,
+        )
+        run_grid_search_suite(
+            entries=entries,
+            run_dir=run_dir,
+            model=args.model,
+            temperatures=temps,
+            num_ctxs=ctxs,
+            citation_thresholds=_parse_float_list(args.citation_thresholds),
+            name_thresholds=_parse_float_list(args.name_thresholds),
+            name_margins=_parse_float_list(args.name_margins),
+            max_retries_list=_parse_int_list(args.max_retries_list),
+            live_retry=args.live,
+            timeout_seconds=args.timeout,
+        )
+        if real_entries:
+            run_real_contracts_suite(
+                entries=real_entries,
+                run_dir=run_dir,
+                model=args.model,
+                temperature=args.temperature,
+                num_ctx=args.num_ctx,
+                citation_threshold=args.citation_threshold,
+                name_match_threshold=args.name_threshold,
+                name_score_margin=args.name_margin,
+                max_retries=args.max_retries,
+                live_retry=args.live,
+                timeout_seconds=args.timeout,
+            )
+
+        out_md = generate_markdown_report(run_dir)
+        print(f"Hoàn tất toàn bộ pipeline đánh giá -> {out_md}")
+
+
 def main() -> None:
+    subcommands = {"extract", "ablation", "grid-search", "stress", "real-contracts", "report", "all"}
+    if len(sys.argv) > 1 and sys.argv[1] in subcommands:
+        _run_subcommand_cli(sys.argv[1:])
+        return
+
     args = parse_args()
     if args.mode == "baseline":
         run_live_baseline()
