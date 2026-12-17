@@ -1,0 +1,30 @@
+{
+  "file": "long_004.pdf",
+  "template": "TL2_SLA_ANNEX",
+  "scenario": "OVER_LIMIT",
+  "conflicting_field": null,
+  "fields": {
+    "party_a_name": "Công ty TNHH Giải pháp Mekong",
+    "party_b_name": "Công ty TNHH Hưng Thịnh",
+    "party_b_tax_code": "0310000007",
+    "party_b_legal_representative": "Bùi Thanh Tâm",
+    "contract_value": 1650000000,
+    "effective_date": "2026-06-13",
+    "payment_terms": "Thanh toán chia làm 02 đợt: đợt 1 tạm ứng 40% trong vòng 10 ngày sau khi ký, đợt 2 thanh toán 60% trong vòng 20 ngày sau khi nghiệm thu."
+  },
+  "gold_quotes": {
+    "party_a_name": "BÊN A (Bên thuê dịch vụ): Công ty TNHH Giải pháp Mekong.",
+    "party_b_name": "BÊN B (Đối tác thực hiện): Công ty TNHH Hưng Thịnh.",
+    "party_b_tax_code": "Mã số thuế Bên B: 0310000007.",
+    "party_b_legal_representative": "Người đại diện hợp pháp Bên B: Bùi Thanh Tâm.",
+    "contract_value": "Giá trị hợp đồng chính thức: 1.650.000.000 VNĐ (Bằng chữ: 1 tỷ 650 triệu đồng).",
+    "effective_date": "Hôm nay, ngày 13-06-2026, hai bên cùng thống nhất ký kết hợp đồng này.",
+    "payment_terms": "Thanh toán chia làm 02 đợt: đợt 1 tạm ứng 40% trong vòng 10 ngày sau khi ký, đợt 2 thanh toán 60% trong vòng 20 ngày sau khi nghiệm thu."
+  },
+  "expected_overall_result": "DISCREPANCY_FOUND",
+  "expected_audit_error_types": [
+    "VALUE_OVER_LIMIT"
+  ],
+  "page_count": 11,
+  "estimated_tokens": 19060
+}

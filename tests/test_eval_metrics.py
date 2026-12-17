@@ -325,7 +325,7 @@ def test_eval_runner_ablation_grid_search_and_charts_on_temp_cache(tmp_path, mon
     report_md = eval_runner.generate_markdown_report(run_dir)
     assert report_md.is_file()
     charts = list((run_dir / "charts").glob("*.png"))
-    assert len(charts) == 5
+    assert len(charts) == 7
 
 
 def test_run_extract_cache_retries_transient_error_but_skips_valid_cache(tmp_path, monkeypatch):
@@ -408,3 +408,222 @@ def test_run_extract_cache_retries_transient_error_but_skips_valid_cache(tmp_pat
     )
     assert res2 == {"total": 1, "from_cache": 1, "executed_llm": 0, "errors": 0}
     assert call_count == 1
+
+
+def test_run_real_contracts_suite_skips_scanned_pdf_and_generates_9_charts(tmp_path, monkeypatch):
+    import json
+    from scripts import eval_runner
+
+    monkeypatch.setattr(eval_runner, "EVAL_ROOT_DIR", tmp_path / "eval")
+    monkeypatch.setattr(eval_runner, "EVAL_CACHE_DIR", tmp_path / "eval" / "cache")
+
+    def _write_cache(file_name: str, payload: dict):
+        p = eval_runner._first_pass_cache_path(
+            model="mock-qwen",
+            temperature=0.0,
+            num_ctx=4096,
+            split="real",
+            file_name=file_name,
+        )
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    # 1) PDF scan lỗi -> phải bị bỏ qua
+    _write_cache(
+        "contract_001.pdf",
+        {
+            "split": "real",
+            "file": "contract_001.pdf",
+            "raw_extraction": None,
+            "error": "ValueError: PDF không có lớp văn bản đọc được: contract_001.pdf",
+        },
+    )
+    # 2) Hợp đồng thật hợp lệ (có quote khớp 1 phần + 1 field sai quote để thấy khác biệt a vs b/c)
+    _write_cache(
+        "contract_002.pdf",
+        {
+            "split": "real",
+            "file": "contract_002.pdf",
+            "chunks": [
+                {
+                    "chunk_id": 0,
+                    "page": 1,
+                    "text": (
+                        "Ben A: Cong ty Alpha. Ben B: Cong ty Beta. "
+                        "Ma so thue: 0312345678. Nguoi dai dien: Nguyen Van A. "
+                        "Gia tri hop dong: 100.000.000 dong. Hieu luc: 01/03/2026."
+                    ),
+                }
+            ],
+            "raw_extraction": {
+                "party_a_name": {"value": "Cong ty Alpha", "quote": "Ben A: Cong ty Alpha."},
+                "party_b_name": {"value": "Cong ty Beta", "quote": "Ben B: Cong ty Beta."},
+                "party_b_tax_code": {"value": "0312345678", "quote": "Ma so thue: 0312345678."},
+                "party_b_legal_representative": {"value": "Nguyen Van A", "quote": "Nguoi dai dien: Nguyen Van A."},
+                "contract_value": {"value": "100.000.000 dong", "quote": "Gia tri hop dong: 100.000.000 dong."},
+                "effective_date": {"value": "01/03/2026", "quote": "Hieu luc: 01/03/2026."},
+                "payment_terms": {"value": "30 ngay", "quote": "Quote khong ton tai trong van ban"},
+            },
+            "parse_seconds": 0.1,
+            "llm_seconds": 5.0,
+            "llm_calls": 1,
+            "error": None,
+        },
+    )
+    # 3) Hợp đồng lỗi vượt context 4096
+    _write_cache(
+        "contract_009.docx",
+        {
+            "split": "real",
+            "file": "contract_009.docx",
+            "raw_extraction": None,
+            "parse_seconds": 0.2,
+            "llm_seconds": 0.3,
+            "llm_calls": 1,
+            "error": "BadRequestError: prompt exceeds the available context size",
+        },
+    )
+
+    real_entries = [
+        {"split": "real", "file": f, "contract_path": tmp_path / f, "truth": None}
+        for f in ("contract_001.pdf", "contract_002.pdf", "contract_009.docx")
+    ]
+    monkeypatch.setattr(
+        eval_runner,
+        "parse_document",
+        lambda p: [
+            {
+                "chunk_id": 0,
+                "page": 1,
+                "text": (
+                    "Ben A: Cong ty Alpha. Ben B: Cong ty Beta. "
+                    "Ma so thue: 0312345678. Nguoi dai dien: Nguyen Van A. "
+                    "Gia tri hop dong: 100.000.000 dong. Hieu luc: 01/03/2026."
+                ),
+            }
+        ],
+    )
+    run_dir = tmp_path / "eval" / "run_real_9charts"
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    rows = eval_runner.run_real_contracts_suite(
+        entries=real_entries,
+        run_dir=run_dir,
+        model="mock-qwen",
+        temperature=0.0,
+        num_ctx=4096,
+        citation_threshold=85.0,
+        name_match_threshold=90.0,
+        name_score_margin=5.0,
+        max_retries=2,
+        live_retry=False,
+        timeout_seconds=10.0,
+    )
+    assert len(rows) == 2
+    assert [r["file"] for r in rows] == ["contract_002.pdf", "contract_009.docx"]
+
+    real_ablation = json.loads((run_dir / "real_contracts_ablation.json").read_text(encoding="utf-8"))
+    assert real_ablation["n_valid_contracts"] == 2
+    assert [s["file"] for s in real_ablation["skipped_scanned_files"]] == ["contract_001.pdf"]
+    # Ở cấu hình (a) không verifier: 7/7 field của contract_002 được đánh dấu VERIFIED giả lập;
+    # Ở (b)/(c): payment_terms bị chặn thành QUOTE_NOT_FOUND nên còn 6 VERIFIED + 1 QUOTE_NOT_FOUND
+    assert real_ablation["configs"]["a_no_verifier"]["status_counts"]["VERIFIED"] == 7
+    assert real_ablation["configs"]["b_verifier_no_retry"]["status_counts"]["VERIFIED"] == 6
+    assert real_ablation["configs"]["b_verifier_no_retry"]["status_counts"]["QUOTE_NOT_FOUND"] == 1
+    assert real_ablation["configs"]["c_verifier_retry"]["context_overflow_files"] == ["contract_009.docx"]
+    assert (run_dir / "real_contracts_ablation.csv").is_file()
+
+    # Chuẩn bị tối thiểu các file benchmark khác để kiểm tra sinh đủ 9 biểu đồ PNG
+    _zero_rate = {"formatted": "0/12 (0.0%)", "rate": 0.0, "ci_low": 0.0, "ci_high": 0.25}
+    (run_dir / "ablation_summary.json").write_text(
+        json.dumps(
+            {
+                "splits": {
+                    "dev": {
+                        cfg: {
+                            "field_metrics": {
+                                "precision": {"formatted": "12/12 (100.0%)", "rate": 1.0, "ci_low": 0.75, "ci_high": 1.0},
+                                "coverage": {"formatted": "12/12 (100.0%)", "rate": 1.0, "ci_low": 0.75, "ci_high": 1.0},
+                                "sai_tin_rate": _zero_rate,
+                                "bat_oan_rate": _zero_rate,
+                                "bia_lot_rate": _zero_rate,
+                                "counts": {
+                                    "DUNG": 12,
+                                    "SAI_TIN": 0,
+                                    "BI_CHAN": 0,
+                                    "BO_SOT": 0,
+                                    "BIA_CHUA_CHAN": 0,
+                                    "BIA_BI_CHAN": 0,
+                                },
+                                "non_null_gt_total": 12,
+                                "per_field": {
+                                    fname: {
+                                        "counts": {"DUNG": 2, "SAI_TIN": 0, "BI_CHAN": 0, "BO_SOT": 0},
+                                    }
+                                    for fname in eval_runner.EXTRACTION_FIELD_NAMES
+                                },
+                            },
+                            "doc_metrics": {
+                                "overall_accuracy": {"formatted": "2/2 (100.0%)", "rate": 1.0, "ci_low": 0.3, "ci_high": 1.0},
+                                "audit_exact_match": {"formatted": "2/2 (100.0%)", "rate": 1.0, "ci_low": 0.3, "ci_high": 1.0},
+                                "timing_seconds": {"total": {"median": 4.2, "p90": 6.5}},
+                                "llm_calls": {"total": 2},
+                                "clean_gia": {"files": []},
+                                "bao_dong_gia": {"files": []},
+                            },
+                            "n_docs": 2,
+                        }
+                        for cfg in ("a_no_verifier", "b_verifier_no_retry", "c_verifier_retry")
+                    }
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (run_dir / "grid_search.csv").write_text(
+        "split,temperature,num_ctx,citation_threshold,name_match_threshold,name_score_margin,max_retries,enable_verifier,enable_retry,overall_accuracy,audit_exact_match,precision,coverage\n"
+        "dev,0.0,4096,85.0,90.0,5.0,2,True,True,1.0,1.0,1.0,1.0\n",
+        encoding="utf-8",
+    )
+    def _stress_thr(tax_rate: float) -> dict:
+        ctype = {
+            k: {"k": 5, "n": 5, "rate": 1.0, "ci_low": 0.56, "ci_high": 1.0, "formatted": "5/5 (100.0%)"}
+            for k in (
+                "char_noise_2",
+                "char_noise_5",
+                "char_noise_10",
+                "char_noise_20",
+                "fabricated_quote",
+                "wrong_value_other_doc",
+                "wrong_value_1digit",
+                "truncated_quote",
+            )
+        }
+        ctype["control"] = {"k": 0, "n": 5, "rate": 0.0, "ci_low": 0.0, "ci_high": 0.43, "formatted": "0/5 (0.0%)"}
+        return {
+            "overall_corruption_recall": {"k": 9, "n": 10, "rate": 0.9, "ci_low": 0.6, "ci_high": 0.98, "formatted": "9/10 (90.0%)"},
+            "semantic_and_structural_recall": {"k": 5, "n": 5, "rate": 1.0, "ci_low": 0.56, "ci_high": 1.0, "formatted": "5/5 (100.0%)"},
+            "control_false_positive_rate": {"k": 0, "n": 5, "rate": 0.0, "ci_low": 0.0, "ci_high": 0.43, "formatted": "0/5 (0.0%)"},
+            "by_corruption_type": ctype,
+            "by_field": {
+                "party_b_name": {"k": 5, "n": 5, "rate": 1.0, "ci_low": 0.56, "ci_high": 1.0, "formatted": "5/5 (100.0%)"},
+                "party_b_tax_code": {"k": 4, "n": 5, "rate": tax_rate, "ci_low": 0.37, "ci_high": 0.96, "formatted": "4/5"},
+            },
+        }
+
+    (run_dir / "stress_results.json").write_text(
+        json.dumps({"by_threshold": {"85": _stress_thr(0.8), "95": _stress_thr(1.0)}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    md_path = eval_runner.generate_markdown_report(run_dir)
+    md_text = md_path.read_text(encoding="utf-8")
+    assert "contract_001.pdf" in md_text
+    assert "Ablation trên hợp đồng thật" in md_text
+    charts = sorted(p.name for p in (run_dir / "charts").glob("*.png"))
+    assert len(charts) == 9
+    assert "06_real_contracts_ablation.png" in charts
+    assert "07_real_contracts_field_heatmap.png" in charts
+    assert "08_stress_per_field_recall.png" in charts
+    assert "09_dataset_difficulty_progression.png" in charts

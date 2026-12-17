@@ -280,8 +280,9 @@ def plot_stress_test_curves(
 def plot_latency_breakdown(
     ablation_summary: dict[str, Any],
     out_path: Path,
+    real_ablation: dict[str, Any] | None = None,
 ) -> Path | None:
-    """Vẽ biểu đồ độ trễ trung vị và p90 giữa các cấu hình ablation."""
+    """Vẽ biểu đồ độ trễ trung vị và p90 giữa các cấu hình ablation (kèm tập thật nếu có)."""
     splits = ablation_summary.get("splits", {})
     target_split = "test" if "test" in splits else ("dev" if "dev" in splits else None)
     if not target_split:
@@ -296,24 +297,504 @@ def plot_latency_breakdown(
     if not present:
         return None
 
-    x = np.arange(len(present))
+    real_configs = (real_ablation or {}).get("configs", {})
+    has_real = bool(real_configs and any(k in real_configs for k, _ in present))
+    n_panels = 2 if has_real else 1
+    fig, axes = plt.subplots(1, n_panels, figsize=(7 * n_panels, 4.6))
+    if n_panels == 1:
+        axes = [axes]
+
+    def _draw_latency_panel(ax: Any, med_vals: list[float], p90_vals: list[float], labels: list[str], title: str) -> None:
+        x = np.arange(len(labels))
+        width = 0.35
+        b1 = ax.bar(x - width / 2, med_vals, width, label="Median (s)", color="#0ea5e9")
+        b2 = ax.bar(x + width / 2, p90_vals, width, label="P90 (s)", color="#6366f1")
+        max_h = max([*med_vals, *p90_vals, 1.0])
+        for bar, val in list(zip(b1, med_vals)) + list(zip(b2, p90_vals)):
+            ax.text(
+                bar.get_x() + bar.get_width() / 2.0,
+                val + max_h * 0.02,
+                f"{val:.1f}s",
+                ha="center",
+                va="bottom",
+                fontsize=8,
+            )
+        ax.set_xticks(x)
+        ax.set_xticklabels(labels)
+        ax.set_ylim(0, max_h * 1.18)
+        ax.set_ylabel("Thời gian xử lý mỗi hợp đồng (giây)")
+        ax.set_title(title, fontweight="bold")
+        ax.grid(axis="y", linestyle="--", alpha=0.4)
+        ax.legend()
+
     medians = [split_data[k]["doc_metrics"]["timing_seconds"]["total"]["median"] or 0.0 for k, _ in present]
     p90s = [split_data[k]["doc_metrics"]["timing_seconds"]["total"]["p90"] or 0.0 for k, _ in present]
+    _draw_latency_panel(
+        axes[0],
+        medians,
+        p90s,
+        [lbl for _, lbl in present],
+        f"Độ trễ trên tập {target_split.upper()} (Median vs P90)",
+    )
 
-    fig, ax = plt.subplots(figsize=(7, 4.5))
-    width = 0.35
-    b1 = ax.bar(x - width / 2, medians, width, label="Median (s)", color="#0ea5e9")
-    b2 = ax.bar(x + width / 2, p90s, width, label="P90 (s)", color="#6366f1")
-    for bar, val in list(zip(b1, medians)) + list(zip(b2, p90s)):
-        ax.text(bar.get_x() + bar.get_width() / 2.0, val + 0.5, f"{val:.1f}s", ha="center", va="bottom", fontsize=8)
+    if has_real:
+        r_present = [(k, lbl) for k, lbl in present if k in real_configs]
+        r_med = [float(real_configs[k].get("median_seconds") or 0.0) for k, _ in r_present]
+        r_p90 = [float(real_configs[k].get("p90_seconds") or 0.0) for k, _ in r_present]
+        n_valid = real_ablation.get("n_valid_contracts", 0)
+        _draw_latency_panel(
+            axes[1],
+            r_med,
+            r_p90,
+            [lbl for _, lbl in r_present],
+            f"Độ trễ trên tập REAL ({n_valid} HĐ thật, bỏ PDF scan)",
+        )
+
+    fig.tight_layout()
+    _ensure_dir(out_path.parent)
+    fig.savefig(out_path, dpi=180)
+    plt.close(fig)
+    return out_path
+
+
+def plot_real_contracts_ablation(
+    real_ablation: dict[str, Any],
+    out_path: Path,
+) -> Path | None:
+    """So sánh 3 cấu hình (a), (b), (c) trên tập hợp đồng thật (bỏ PDF scan)."""
+    configs_data = real_ablation.get("configs", {})
+    per_file = real_ablation.get("per_file", {})
+    cfg_order = [
+        ("a_no_verifier", "(a) Không Verifier"),
+        ("b_verifier_no_retry", "(b) Verifier"),
+        ("c_verifier_retry", "(c) Verifier + Retry"),
+    ]
+    present = [(k, lbl) for k, lbl in cfg_order if k in configs_data]
+    if not present:
+        return None
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15, 5.5), gridspec_kw={"width_ratios": [1.0, 1.45]})
+
+    # Panel trái: phân bố trạng thái field tích lũy trên toàn bộ tập thật
+    status_meta = [
+        ("VERIFIED", "VERIFIED", "#16a34a"),
+        ("VALUE_NOT_IN_QUOTE", "VALUE_NOT_IN_QUOTE", "#f59e0b"),
+        ("QUOTE_NOT_FOUND", "QUOTE_NOT_FOUND", "#ef4444"),
+        ("NOT_PRESENT", "NOT_PRESENT", "#94a3b8"),
+        ("FAILED_DOC_FIELD", "FAILED (>4096 tok)", "#475569"),
+    ]
+    x_cfg = np.arange(len(present))
+    bottoms = np.zeros(len(present))
+    for status_key, s_label, color in status_meta:
+        vals = np.array(
+            [configs_data[k].get("status_counts", {}).get(status_key, 0) for k, _ in present],
+            dtype=float,
+        )
+        bars = ax1.bar(x_cfg, vals, width=0.52, bottom=bottoms, label=s_label, color=color)
+        for idx, v in enumerate(vals):
+            if v >= 2:
+                ax1.text(
+                    x_cfg[idx],
+                    bottoms[idx] + v / 2.0,
+                    f"{int(v)}",
+                    ha="center",
+                    va="center",
+                    color="white",
+                    fontsize=8,
+                    fontweight="bold",
+                )
+        bottoms += vals
+
+    ax1.set_xticks(x_cfg)
+    ax1.set_xticklabels([lbl for _, lbl in present])
+    ax1.set_ylabel("Tổng số cặp (file, field)")
+    n_valid = real_ablation.get("n_valid_contracts", 0)
+    n_skipped = len(real_ablation.get("skipped_scanned_files", []))
+    ax1.set_title(
+        f"Phân bố trạng thái field ({n_valid} HĐ thật, loại {n_skipped} PDF scan)",
+        fontweight="bold",
+    )
+    ax1.grid(axis="y", linestyle="--", alpha=0.35)
+    ax1.legend(loc="upper right", fontsize=8)
+
+    # Panel phải: số field VERIFIED theo từng hợp đồng cho 3 cấu hình
+    ref_list = per_file.get(present[-1][0], [])
+    file_names = [r["file"] for r in ref_list]
+    if file_names:
+        file_labels = [Path(f).stem.replace("contract_", "HĐ ") for f in file_names]
+        x_files = np.arange(len(file_names))
+        bar_w = 0.25
+        cfg_colors = {
+            "a_no_verifier": "#94a3b8",
+            "b_verifier_no_retry": "#3b82f6",
+            "c_verifier_retry": "#16a34a",
+        }
+        for offset_idx, (cfg_key, cfg_lbl) in enumerate(present):
+            f_map = {r["file"]: r for r in per_file.get(cfg_key, [])}
+            counts = []
+            errors = []
+            for fname in file_names:
+                item = f_map.get(fname, {})
+                err = item.get("error")
+                errors.append(bool(err))
+                if err:
+                    counts.append(0)
+                else:
+                    counts.append(sum(1 for f in item.get("fields", []) if f.get("status") == "VERIFIED"))
+            pos = x_files + (offset_idx - (len(present) - 1) / 2.0) * bar_w
+            bars = ax2.bar(pos, counts, width=bar_w, label=cfg_lbl, color=cfg_colors[cfg_key])
+            for b, cnt, is_err in zip(bars, counts, errors):
+                if is_err and offset_idx == 1:
+                    ax2.text(
+                        b.get_x() + b.get_width() / 2.0,
+                        0.25,
+                        "CTX FAIL",
+                        ha="center",
+                        va="bottom",
+                        fontsize=7,
+                        color="#b91c1c",
+                        rotation=90,
+                        fontweight="bold",
+                    )
+                elif not is_err and cnt > 0:
+                    ax2.text(
+                        b.get_x() + b.get_width() / 2.0,
+                        cnt + 0.12,
+                        str(cnt),
+                        ha="center",
+                        va="bottom",
+                        fontsize=7,
+                    )
+
+        ax2.set_xticks(x_files)
+        ax2.set_xticklabels(file_labels, rotation=25, ha="right", fontsize=8)
+        ax2.set_ylim(0, 8.2)
+        ax2.set_yticks(range(0, 8))
+        ax2.set_ylabel("Số field VERIFIED / 7")
+        ax2.set_title("Chi tiết từng hợp đồng: (a) vs (b) vs (c)", fontweight="bold")
+        ax2.grid(axis="y", linestyle="--", alpha=0.35)
+        ax2.legend(loc="upper right", fontsize=8)
+
+    fig.suptitle(
+        "Ablation trên dữ liệu hợp đồng thật (so sánh tắt Verifier / Verifier / Verifier + Retry)",
+        fontsize=12,
+        fontweight="bold",
+    )
+    fig.tight_layout()
+    _ensure_dir(out_path.parent)
+    fig.savefig(out_path, dpi=180)
+    plt.close(fig)
+    return out_path
+
+
+def plot_real_contracts_field_heatmap(
+    real_ablation: dict[str, Any],
+    out_path: Path,
+) -> Path | None:
+    """Heatmap trạng thái từng field x từng hợp đồng thật ở cấu hình (c) Verifier + Retry."""
+    from matplotlib.patches import Patch
+
+    per_file = real_ablation.get("per_file", {})
+    rows = per_file.get("c_verifier_retry") or next(iter(per_file.values()), [])
+    if not rows:
+        return None
+
+    field_keys = [
+        ("party_a_name", "Bên A"),
+        ("party_b_name", "Bên B"),
+        ("party_b_tax_code", "MST"),
+        ("party_b_legal_representative", "Đại diện"),
+        ("contract_value", "Giá trị"),
+        ("effective_date", "Ngày HL"),
+        ("payment_terms", "Thanh toán"),
+    ]
+    # Mã hóa màu rời rạc: 0=VERIFIED, 1=VALUE_NOT_IN_QUOTE, 2=QUOTE_NOT_FOUND, 3=NOT_PRESENT, 4=DOC_FAILED
+    status_code_map = {
+        "VERIFIED": 0,
+        "VALUE_NOT_IN_QUOTE": 1,
+        "QUOTE_NOT_FOUND": 2,
+        "NOT_PRESENT": 3,
+    }
+    palette = ["#bbf7d0", "#fed7aa", "#fecaca", "#e2e8f0", "#fca5a5"]
+    text_colors = ["#14532d", "#7c2d12", "#7f1d1d", "#334155", "#7f1d1d"]
+    from matplotlib.colors import ListedColormap
+
+    cmap = ListedColormap(palette)
+    mat = np.zeros((len(rows), len(field_keys)), dtype=int)
+    cell_texts: list[list[str]] = []
+    y_labels: list[str] = []
+
+    for r_idx, row in enumerate(rows):
+        err = row.get("error")
+        overall = "FAIL" if err else (row.get("actual_overall_result") or "-")
+        y_labels.append(f"{row['file']} [{overall}, r={row.get('retry_count', 0)}]")
+        f_map = {f["name"]: f for f in row.get("fields", [])}
+        row_texts: list[str] = []
+        for c_idx, (fk, _) in enumerate(field_keys):
+            if err:
+                mat[r_idx, c_idx] = 4
+                row_texts.append("CTX_ERR" if "4096" in str(err) or "context" in str(err).lower() else "FAILED")
+                continue
+            f_item = f_map.get(fk, {})
+            st = f_item.get("status", "NOT_PRESENT")
+            score = f_item.get("match_score")
+            mat[r_idx, c_idx] = status_code_map.get(st, 3)
+            if st == "VERIFIED":
+                row_texts.append(f"OK ({score:.0f})" if score is not None else "OK")
+            elif st == "VALUE_NOT_IN_QUOTE":
+                row_texts.append(f"VAL! ({score:.0f})" if score is not None else "VAL!")
+            elif st == "QUOTE_NOT_FOUND":
+                row_texts.append("NO_Q")
+            else:
+                row_texts.append("NULL")
+        cell_texts.append(row_texts)
+
+    fig, ax = plt.subplots(figsize=(12.5, max(4.8, 0.55 * len(rows) + 2.0)))
+    ax.imshow(mat, cmap=cmap, vmin=0, vmax=4, aspect="auto")
+
+    for i in range(len(rows)):
+        for j in range(len(field_keys)):
+            code = mat[i, j]
+            ax.text(
+                j,
+                i,
+                cell_texts[i][j],
+                ha="center",
+                va="center",
+                fontsize=8,
+                fontweight="bold",
+                color=text_colors[code],
+            )
+
+    ax.set_xticks(np.arange(len(field_keys)))
+    ax.set_xticklabels([lbl for _, lbl in field_keys], fontsize=9, fontweight="bold")
+    ax.set_yticks(np.arange(len(rows)))
+    ax.set_yticklabels(y_labels, fontsize=8.5)
+    ax.set_xticks(np.arange(-0.5, len(field_keys), 1), minor=True)
+    ax.set_yticks(np.arange(-0.5, len(rows), 1), minor=True)
+    ax.grid(which="minor", color="#ffffff", linestyle="-", linewidth=1.5)
+    ax.tick_params(which="minor", bottom=False, left=False)
+
+    legend_items = [
+        Patch(facecolor=palette[0], edgecolor="#94a3b8", label="VERIFIED (score)"),
+        Patch(facecolor=palette[1], edgecolor="#94a3b8", label="VALUE_NOT_IN_QUOTE"),
+        Patch(facecolor=palette[2], edgecolor="#94a3b8", label="QUOTE_NOT_FOUND"),
+        Patch(facecolor=palette[3], edgecolor="#94a3b8", label="NOT_PRESENT (null)"),
+        Patch(facecolor=palette[4], edgecolor="#94a3b8", label="FAILED (vượt 4096 tok)"),
+    ]
+    ax.legend(handles=legend_items, loc="upper center", bbox_to_anchor=(0.5, -0.10), ncol=5, fontsize=8)
+    ax.set_title(
+        "Ma trận trạng thái trích xuất trên hợp đồng thật — Cấu hình (c) Verifier + Retry",
+        fontweight="bold",
+        pad=10,
+    )
+
+    fig.tight_layout()
+    _ensure_dir(out_path.parent)
+    fig.savefig(out_path, dpi=180, bbox_inches="tight")
+    plt.close(fig)
+    return out_path
+
+
+def plot_stress_per_field_recall(
+    stress_report: dict[str, Any],
+    out_path: Path,
+) -> Path | None:
+    """Biểu đồ Recall phát hiện lỗi giả mạo theo từng loại field ở ngưỡng CITATION_THRESHOLD 85 vs 95."""
+    by_thr = stress_report.get("by_threshold", {})
+    if not by_thr:
+        return None
+
+    sorted_keys = sorted(by_thr.keys(), key=lambda x: int(x))
+    chosen = [k for k in ("85", "95") if k in by_thr]
+    if not chosen:
+        chosen = sorted_keys[-2:] if len(sorted_keys) >= 2 else sorted_keys
+
+    first_by_field = by_thr[chosen[0]].get("by_field", {})
+    if not first_by_field:
+        return None
+
+    field_order = [
+        "party_a_name",
+        "party_b_name",
+        "party_b_tax_code",
+        "party_b_legal_representative",
+        "contract_value",
+        "effective_date",
+        "payment_terms",
+    ]
+    present_fields = [f for f in field_order if f in first_by_field] or list(first_by_field.keys())
+    short_labels = {
+        "party_a_name": "Bên A",
+        "party_b_name": "Bên B",
+        "party_b_tax_code": "MST",
+        "party_b_legal_representative": "Đại diện",
+        "contract_value": "Giá trị",
+        "effective_date": "Ngày HL",
+        "payment_terms": "Thanh toán",
+    }
+
+    x = np.arange(len(present_fields))
+    width = 0.35 if len(chosen) == 2 else 0.5
+    colors = ["#2563eb", "#0d9488"]
+
+    fig, ax = plt.subplots(figsize=(10.5, 5.0))
+    for idx, thr in enumerate(chosen):
+        bf = by_thr[thr].get("by_field", {})
+        rates = [bf.get(f, {}).get("rate", 0.0) * 100.0 for f in present_fields]
+        lows = [max(0.0, (bf.get(f, {}).get("rate", 0.0) - bf.get(f, {}).get("ci_low", 0.0)) * 100.0) for f in present_fields]
+        highs = [max(0.0, (bf.get(f, {}).get("ci_high", 0.0) - bf.get(f, {}).get("rate", 0.0)) * 100.0) for f in present_fields]
+        offset = (idx - (len(chosen) - 1) / 2.0) * width
+        bars = ax.bar(
+            x + offset,
+            rates,
+            width,
+            yerr=[lows, highs],
+            capsize=3,
+            label=f"Ngưỡng {thr}" + (" (mặc định)" if thr == "85" else ""),
+            color=colors[idx % len(colors)],
+        )
+        for b, val in zip(bars, rates):
+            ax.text(
+                b.get_x() + b.get_width() / 2.0,
+                min(103.0, val + 2.5),
+                f"{val:.0f}%",
+                ha="center",
+                va="bottom",
+                fontsize=7.5,
+            )
 
     ax.set_xticks(x)
-    ax.set_xticklabels([lbl for _, lbl in present])
-    ax.set_ylabel("Thời gian xử lý mỗi hợp đồng (giây)")
-    ax.set_title(f"Độ trễ xử lý tổng trên tập {target_split.upper()} (Median vs P90)", fontweight="bold")
-    ax.grid(axis="y", linestyle="--", alpha=0.4)
-    ax.legend()
+    ax.set_xticklabels([short_labels.get(f, f) for f in present_fields])
+    ax.set_ylim(0, 114)
+    ax.set_ylabel("Tỷ lệ phát hiện lỗi (Recall %, Wilson 95% CI)")
+    ax.set_title(
+        "Stress Test Verifier: Tỷ lệ phát hiện lỗi theo từng loại trường dữ liệu",
+        fontweight="bold",
+    )
+    ax.grid(axis="y", linestyle="--", alpha=0.35)
+    ax.legend(loc="lower right")
 
+    fig.tight_layout()
+    _ensure_dir(out_path.parent)
+    fig.savefig(out_path, dpi=180)
+    plt.close(fig)
+    return out_path
+
+
+def plot_dataset_difficulty_progression(
+    ablation_summary: dict[str, Any] | None,
+    real_ablation: dict[str, Any] | None,
+    out_path: Path,
+) -> Path | None:
+    """So sánh mức độ thử thách từ tập tổng hợp (DEV -> TEST) đến hợp đồng thật (REAL) ở cấu hình (c)."""
+    splits = (ablation_summary or {}).get("splits", {})
+    buckets: list[dict[str, Any]] = []
+
+    split_specs = [
+        ("dev", "DEV\n(tổng hợp)"),
+        ("test_seen", "TEST\n(mẫu cũ)"),
+        ("test_unseen", "TEST\n(mẫu mới)"),
+        ("test_conflicting", "TEST\n(mâu thuẫn)"),
+    ]
+    for s_key, s_label in split_specs:
+        s_data = splits.get(s_key, {}).get("c_verifier_retry")
+        if not s_data:
+            continue
+        fm = s_data["field_metrics"]
+        dm = s_data["doc_metrics"]
+        n_docs = s_data.get("n_docs") or dm.get("overall_accuracy", {}).get("n", 0)
+        fc = fm["counts"]
+        n_non_null = fm.get("non_null_gt_total") or (
+            fc.get("DUNG", 0) + fc.get("SAI_TIN", 0) + fc.get("BI_CHAN", 0) + fc.get("BO_SOT", 0)
+        )
+        # Trong tập có ground truth, tỷ lệ non-null VERIFIED (đúng hoặc bịa trên null tính riêng)
+        verified_non_null = fm["counts"]["DUNG"] + fm["counts"]["SAI_TIN"]
+        blocked_non_null = fm["counts"]["BI_CHAN"]
+        missed_non_null = fm["counts"]["BO_SOT"]
+        pct_verified = (verified_non_null / n_non_null * 100.0) if n_non_null else 0.0
+        pct_blocked_or_err = (blocked_non_null / n_non_null * 100.0) if n_non_null else 0.0
+        pct_null_or_miss = (missed_non_null / n_non_null * 100.0) if n_non_null else 0.0
+        buckets.append(
+            {
+                "label": f"{s_label}\n(n={n_docs})",
+                "pct_verified": pct_verified,
+                "pct_blocked_or_err": pct_blocked_or_err,
+                "pct_null_or_miss": pct_null_or_miss,
+                "median_s": dm["timing_seconds"]["total"]["median"] or 0.0,
+                "pct_failed_docs": 0.0,
+            }
+        )
+
+    real_c = (real_ablation or {}).get("configs", {}).get("c_verifier_retry")
+    if real_c:
+        sc = real_c.get("status_counts", {})
+        total_pairs = sum(sc.values()) or 1
+        n_valid = real_ablation.get("n_valid_contracts", real_c.get("n_total", 0))
+        n_failed = real_c.get("n_failed", 0)
+        buckets.append(
+            {
+                "label": f"REAL\n(n={n_valid} HĐ thật)",
+                "pct_verified": sc.get("VERIFIED", 0) / total_pairs * 100.0,
+                "pct_blocked_or_err": (
+                    sc.get("QUOTE_NOT_FOUND", 0) + sc.get("VALUE_NOT_IN_QUOTE", 0) + sc.get("FAILED_DOC_FIELD", 0)
+                )
+                / total_pairs
+                * 100.0,
+                "pct_null_or_miss": sc.get("NOT_PRESENT", 0) / total_pairs * 100.0,
+                "median_s": float(real_c.get("median_seconds") or 0.0),
+                "pct_failed_docs": (n_failed / max(n_valid, 1)) * 100.0,
+            }
+        )
+
+    if not buckets:
+        return None
+
+    x = np.arange(len(buckets))
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.5, 5.0))
+
+    p_v = [b["pct_verified"] for b in buckets]
+    p_b = [b["pct_blocked_or_err"] for b in buckets]
+    p_n = [b["pct_null_or_miss"] for b in buckets]
+    ax1.bar(x, p_v, width=0.55, label="% VERIFIED", color="#16a34a")
+    ax1.bar(x, p_b, width=0.55, bottom=p_v, label="% Bị chặn / Lỗi ngữ cảnh", color="#f59e0b")
+    bot2 = [v + b for v, b in zip(p_v, p_b)]
+    ax1.bar(x, p_n, width=0.55, bottom=bot2, label="% Thiếu / NOT_PRESENT", color="#94a3b8")
+    for idx, val in enumerate(p_v):
+        ax1.text(idx, max(val / 2.0, 4.0), f"{val:.1f}%", ha="center", va="center", color="white", fontsize=8, fontweight="bold")
+    ax1.set_xticks(x)
+    ax1.set_xticklabels([b["label"] for b in buckets], fontsize=8.5)
+    ax1.set_ylim(0, 108)
+    ax1.set_ylabel("Tỷ lệ theo tập dữ liệu (%)")
+    ax1.set_title("Độ phủ VERIFIED & tỷ lệ ca bị chặn theo độ khó tập dữ liệu", fontweight="bold")
+    ax1.grid(axis="y", linestyle="--", alpha=0.35)
+    ax1.legend(loc="lower left", fontsize=8)
+
+    med_s = [b["median_s"] for b in buckets]
+    bars = ax2.bar(x, med_s, width=0.5, color="#0ea5e9", label="Độ trễ trung vị (s)")
+    max_s = max(med_s + [1.0])
+    for b, val, bkt in zip(bars, med_s, buckets):
+        extra = f"\n({bkt['pct_failed_docs']:.0f}% fail ctx)" if bkt["pct_failed_docs"] > 0 else ""
+        ax2.text(
+            b.get_x() + b.get_width() / 2.0,
+            val + max_s * 0.02,
+            f"{val:.1f}s{extra}",
+            ha="center",
+            va="bottom",
+            fontsize=8,
+        )
+    ax2.set_xticks(x)
+    ax2.set_xticklabels([b["label"] for b in buckets], fontsize=8.5)
+    ax2.set_ylim(0, max_s * 1.24)
+    ax2.set_ylabel("Thời gian xử lý trung vị (giây/file)")
+    ax2.set_title("Chi phí thời gian & giới hạn context 4096 trên dữ liệu thật", fontweight="bold")
+    ax2.grid(axis="y", linestyle="--", alpha=0.35)
+
+    fig.suptitle(
+        "Tiến trình độ khó: Dữ liệu tổng hợp (DEV/TEST) đến Hợp đồng thật (Cấu hình c)",
+        fontsize=12,
+        fontweight="bold",
+    )
     fig.tight_layout()
     _ensure_dir(out_path.parent)
     fig.savefig(out_path, dpi=180)
@@ -327,6 +808,7 @@ def generate_all_charts(
     ablation_summary: dict[str, Any] | None = None,
     grid_rows: list[dict[str, Any]] | None = None,
     stress_report: dict[str, Any] | None = None,
+    real_ablation: dict[str, Any] | None = None,
 ) -> list[Path]:
     """Sinh toàn bộ biểu đồ PNG vào <run_dir>/charts/ dựa trên dữ liệu có sẵn."""
     charts_dir = _ensure_dir(run_dir / "charts")
@@ -339,7 +821,11 @@ def generate_all_charts(
         p = plot_field_outcome_breakdown(ablation_summary, charts_dir / "02_field_accuracy_breakdown.png")
         if p:
             created.append(p)
-        p = plot_latency_breakdown(ablation_summary, charts_dir / "05_latency_breakdown.png")
+        p = plot_latency_breakdown(
+            ablation_summary,
+            charts_dir / "05_latency_breakdown.png",
+            real_ablation=real_ablation,
+        )
         if p:
             created.append(p)
 
@@ -350,6 +836,26 @@ def generate_all_charts(
 
     if stress_report:
         p = plot_stress_test_curves(stress_report, charts_dir / "04_stress_noise_curve.png")
+        if p:
+            created.append(p)
+        p = plot_stress_per_field_recall(stress_report, charts_dir / "08_stress_per_field_recall.png")
+        if p:
+            created.append(p)
+
+    if real_ablation:
+        p = plot_real_contracts_ablation(real_ablation, charts_dir / "06_real_contracts_ablation.png")
+        if p:
+            created.append(p)
+        p = plot_real_contracts_field_heatmap(real_ablation, charts_dir / "07_real_contracts_field_heatmap.png")
+        if p:
+            created.append(p)
+
+    if ablation_summary or real_ablation:
+        p = plot_dataset_difficulty_progression(
+            ablation_summary,
+            real_ablation,
+            charts_dir / "09_dataset_difficulty_progression.png",
+        )
         if p:
             created.append(p)
 

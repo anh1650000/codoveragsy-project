@@ -43,6 +43,7 @@ from scripts.eval_metrics import (
     compute_document_metrics,
     compute_field_metrics,
     evaluate_stress_cases,
+    percentile_nearest_rank,
 )
 from scripts.plot_benchmark import generate_all_charts
 
@@ -936,6 +937,68 @@ def run_stress_suite(
     return report
 
 
+def _is_scanned_pdf_error(error_msg: str | None) -> bool:
+    if not error_msg:
+        return False
+    return "không có lớp văn bản đọc được" in error_msg
+
+
+def _summarize_real_config(file_results: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """Tổng hợp thống kê cho một cấu hình (a/b/c) trên tập hợp đồng thật."""
+    from statistics import median
+
+    status_counts = {
+        "VERIFIED": 0,
+        "QUOTE_NOT_FOUND": 0,
+        "VALUE_NOT_IN_QUOTE": 0,
+        "NOT_PRESENT": 0,
+        "FAILED_DOC_FIELD": 0,
+    }
+    overall_counts = {
+        "CLEAN": 0,
+        "NEEDS_REVIEW": 0,
+        "DISCREPANCY_FOUND": 0,
+        "FAILED": 0,
+    }
+    times: list[float] = []
+    context_overflow_files: list[str] = []
+    total_retries = 0
+    total_llm_calls = 0
+    succeeded = 0
+
+    for item in file_results:
+        overall = item.get("actual_overall_result") or "FAILED"
+        overall_counts[overall] = overall_counts.get(overall, 0) + 1
+        total_retries += int(item.get("retry_count") or 0)
+        total_llm_calls += int(item.get("llm_calls") or 0)
+        if item.get("total_seconds") is not None:
+            times.append(float(item["total_seconds"]))
+
+        err = str(item.get("error") or "")
+        if item.get("fields"):
+            succeeded += 1
+            for vf in item["fields"]:
+                st = vf["status"]
+                status_counts[st] = status_counts.get(st, 0) + 1
+        else:
+            status_counts["FAILED_DOC_FIELD"] += len(EXTRACTION_FIELD_NAMES)
+            if "exceeds the available context size" in err or "BadRequestError" in err:
+                context_overflow_files.append(item["file"])
+
+    return {
+        "n_total": len(file_results),
+        "n_succeeded": succeeded,
+        "n_failed": len(file_results) - succeeded,
+        "context_overflow_files": context_overflow_files,
+        "status_counts": status_counts,
+        "overall_counts": overall_counts,
+        "total_retries": total_retries,
+        "total_llm_calls": total_llm_calls,
+        "median_seconds": round(float(median(times)), 4) if times else None,
+        "p90_seconds": round(float(percentile_nearest_rank(times, 90.0) or 0.0), 4) if times else None,
+    }
+
+
 def run_real_contracts_suite(
     *,
     entries: Sequence[dict[str, Any]],
@@ -950,25 +1013,60 @@ def run_real_contracts_suite(
     live_retry: bool,
     timeout_seconds: float,
 ) -> list[dict[str, Any]]:
-    """Chạy quan sát trên các hợp đồng thật không có ground truth (tách riêng khỏi bảng accuracy)."""
+    """Chạy ablation cả 3 cấu hình (a, b, c) trên các hợp đồng thật hợp lệ (tự bỏ file PDF scan)."""
     if not entries:
         return []
-    res = evaluate_single_configuration(
-        entries=entries,
-        model=model,
-        temperature=temperature,
-        num_ctx=num_ctx,
-        enable_verifier=True,
-        enable_retry=max_retries > 0,
-        max_retries=max_retries,
-        citation_threshold=citation_threshold,
-        name_match_threshold=name_match_threshold,
-        name_score_margin=name_score_margin,
-        live_retry=live_retry,
-        timeout_seconds=timeout_seconds,
-    )
+
+    valid_entries: list[dict[str, Any]] = []
+    skipped_scanned: list[dict[str, str]] = []
+    for entry in entries:
+        cached = _load_cached_first_pass(
+            entry=entry,
+            model=model,
+            temperature=temperature,
+            num_ctx=num_ctx,
+        )
+        if cached is not None and cached.get("raw_extraction") is None and _is_scanned_pdf_error(cached.get("error")):
+            skipped_scanned.append({"file": entry["file"], "reason": str(cached.get("error"))})
+            continue
+        if cached is None:
+            try:
+                parse_document(entry["contract_path"])
+            except ValueError as err:
+                if _is_scanned_pdf_error(str(err)):
+                    skipped_scanned.append({"file": entry["file"], "reason": f"ValueError: {err}"})
+                    continue
+        valid_entries.append(entry)
+
+    configs = [
+        ("a_no_verifier", False, False, 0),
+        ("b_verifier_no_retry", True, False, 0),
+        ("c_verifier_retry", True, max_retries > 0, max_retries),
+    ]
+
+    ablation_configs: dict[str, Any] = {}
+    per_file_by_config: dict[str, list[dict[str, Any]]] = {}
+    for cfg_key, en_ver, en_ret, m_ret in configs:
+        res = evaluate_single_configuration(
+            entries=valid_entries,
+            model=model,
+            temperature=temperature,
+            num_ctx=num_ctx,
+            enable_verifier=en_ver,
+            enable_retry=en_ret,
+            max_retries=m_ret,
+            citation_threshold=citation_threshold,
+            name_match_threshold=name_match_threshold,
+            name_score_margin=name_score_margin,
+            live_retry=live_retry,
+            timeout_seconds=timeout_seconds,
+        )
+        per_file_by_config[cfg_key] = res["files"]
+        ablation_configs[cfg_key] = _summarize_real_config(res["files"])
+
+    c_files = per_file_by_config.get("c_verifier_retry", [])
     rows: list[dict[str, Any]] = []
-    for item in res["files"]:
+    for item in c_files:
         statuses = {vf["name"]: vf["status"] for vf in item["fields"]}
         rows.append(
             {
@@ -983,11 +1081,54 @@ def run_real_contracts_suite(
             }
         )
 
+    ablation_payload = {
+        "skipped_scanned_files": skipped_scanned,
+        "n_valid_contracts": len(valid_entries),
+        "configs": ablation_configs,
+        "per_file": per_file_by_config,
+    }
+
     run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "real_contracts_details.json").write_text(
-        json.dumps(res["files"], ensure_ascii=False, indent=2) + "\n",
+    (run_dir / "real_contracts_ablation.json").write_text(
+        json.dumps(ablation_payload, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
+    (run_dir / "real_contracts_details.json").write_text(
+        json.dumps(c_files, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    ablation_csv_rows: list[dict[str, Any]] = []
+    for cfg_key, _, _, _ in configs:
+        st = ablation_configs[cfg_key]
+        sc = st["status_counts"]
+        oc = st["overall_counts"]
+        ablation_csv_rows.append(
+            {
+                "config": cfg_key,
+                "n_valid": st["n_total"],
+                "n_succeeded": st["n_succeeded"],
+                "n_failed": st["n_failed"],
+                "VERIFIED": sc["VERIFIED"],
+                "QUOTE_NOT_FOUND": sc["QUOTE_NOT_FOUND"],
+                "VALUE_NOT_IN_QUOTE": sc["VALUE_NOT_IN_QUOTE"],
+                "NOT_PRESENT": sc["NOT_PRESENT"],
+                "FAILED_DOC_FIELD": sc["FAILED_DOC_FIELD"],
+                "DISCREPANCY_FOUND": oc["DISCREPANCY_FOUND"],
+                "NEEDS_REVIEW": oc["NEEDS_REVIEW"],
+                "CLEAN": oc["CLEAN"],
+                "total_retries": st["total_retries"],
+                "total_llm_calls": st["total_llm_calls"],
+                "median_seconds": st["median_seconds"],
+                "p90_seconds": st["p90_seconds"],
+            }
+        )
+
+    with (run_dir / "real_contracts_ablation.csv").open("w", newline="", encoding="utf-8-sig") as fh:
+        writer = csv.DictWriter(fh, fieldnames=list(ablation_csv_rows[0].keys()))
+        writer.writeheader()
+        writer.writerows(ablation_csv_rows)
+
     if rows:
         with (run_dir / "real_contracts_summary.csv").open("w", newline="", encoding="utf-8-sig") as fh:
             writer = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
@@ -1020,6 +1161,13 @@ def generate_markdown_report(run_dir: Path) -> Path:
                 r["precision"] = float(r["precision"])
                 r["coverage"] = float(r["coverage"])
 
+    real_ablation_path = run_dir / "real_contracts_ablation.json"
+    real_ablation = (
+        json.loads(real_ablation_path.read_text(encoding="utf-8"))
+        if real_ablation_path.is_file()
+        else None
+    )
+
     real_path = run_dir / "real_contracts_summary.csv"
     real_rows: list[dict[str, Any]] = []
     if real_path.is_file():
@@ -1031,6 +1179,7 @@ def generate_markdown_report(run_dir: Path) -> Path:
         ablation_summary=ablation,
         grid_rows=grid_rows or None,
         stress_report=stress,
+        real_ablation=real_ablation,
     )
 
     lines: list[str] = [
@@ -1109,16 +1258,87 @@ def generate_markdown_report(run_dir: Path) -> Path:
             )
         lines.append("")
 
-    if real_rows:
-        lines.extend(["## 5. Quan sát trên hợp đồng thật (không có ground truth)", ""])
-        lines.append("| File | Overall | Verified | Retry | LLM calls | Thời gian (s) | Audit errors | Lỗi |")
-        lines.append("|---|---|---:|---:|---:|---:|---|---|")
-        for r in real_rows:
+    if real_ablation or real_rows:
+        lines.extend(["## 5. Quan sát & Ablation trên hợp đồng thật (không có ground truth)", ""])
+        if real_ablation:
+            skipped = real_ablation.get("skipped_scanned_files", [])
+            n_valid = real_ablation.get("n_valid_contracts", 0)
             lines.append(
-                f"| `{r['file']}` | {r['overall_result']} | {r['verified_count']}/7 | {r['retry_count']} | "
-                f"{r['llm_calls']} | {r['total_seconds']} | {r['audit_errors']} | {r['error'] or '-'} |"
+                f"- Số hợp đồng thật hợp lệ đưa vào đánh giá: **{n_valid}** "
+                f"(đã loại **{len(skipped)}** file PDF scan không có lớp văn bản)."
             )
-        lines.append("")
+            if skipped:
+                skipped_desc = ", ".join(f"`{s['file']}` ({s['reason']})" for s in skipped)
+                lines.append(f"- File bị loại: {skipped_desc}")
+            lines.append("")
+            cfg_labels = [
+                ("a_no_verifier", "(a) Không Verifier"),
+                ("b_verifier_no_retry", "(b) Verifier, không Retry"),
+                ("c_verifier_retry", "(c) Verifier + Retry"),
+            ]
+            configs_data = real_ablation.get("configs", {})
+            lines.append(
+                "| Cấu hình | Thành công / Lỗi | VERIFIED | QUOTE_NOT_FOUND | VALUE_NOT_IN_QUOTE | "
+                "NOT_PRESENT | Retry | LLM calls | Trung vị (s) | p90 (s) |"
+            )
+            lines.append("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+            for cfg_key, cfg_label in cfg_labels:
+                c = configs_data.get(cfg_key)
+                if not c:
+                    continue
+                sc = c.get("status_counts", {})
+                lines.append(
+                    f"| {cfg_label} | {c.get('n_succeeded', 0)}/{c.get('n_failed', 0)} | "
+                    f"{sc.get('VERIFIED', 0)} | {sc.get('QUOTE_NOT_FOUND', 0)} | "
+                    f"{sc.get('VALUE_NOT_IN_QUOTE', 0)} | {sc.get('NOT_PRESENT', 0)} | "
+                    f"{c.get('total_retries', 0)} | {c.get('total_llm_calls', 0)} | "
+                    f"{c.get('median_seconds', 0):.2f} | {c.get('p90_seconds', 0):.2f} |"
+                )
+            lines.append("")
+
+            # Bảng chi tiết từng file và so sánh (a) vs (b) vs (c)
+            per_file = real_ablation.get("per_file", {})
+            a_map = {r["file"]: r for r in per_file.get("a_no_verifier", [])}
+            b_map = {r["file"]: r for r in per_file.get("b_verifier_no_retry", [])}
+            c_list = per_file.get("c_verifier_retry", [])
+            if c_list:
+                lines.append(
+                    "| File | (a) Không Verifier | (b) Verifier | (c) Verifier + Retry | "
+                    "Retry (c) | LLM calls (c) | Thời gian (s) | Ghi chú / Lỗi |"
+                )
+                lines.append("|---|---|---|---|---:|---:|---:|---|")
+                for rc in c_list:
+                    fname = rc["file"]
+                    ra = a_map.get(fname, {})
+                    rb = b_map.get(fname, {})
+
+                    def _fmt_res(item: dict[str, Any]) -> str:
+                        if not item:
+                            return "-"
+                        if item.get("error"):
+                            return f"FAILED"
+                        flds = item.get("fields", [])
+                        v_cnt = sum(1 for f in flds if f.get("status") == "VERIFIED")
+                        return f"{item.get('actual_overall_result')} ({v_cnt}/{len(flds)} V)"
+
+                    err_note = rc.get("error") or (
+                        ", ".join(rc.get("actual_audit_error_types", [])) or "-"
+                    )
+                    lines.append(
+                        f"| `{fname}` | {_fmt_res(ra)} | {_fmt_res(rb)} | {_fmt_res(rc)} | "
+                        f"{rc.get('retry_count', 0)} | {rc.get('llm_calls', 0)} | "
+                        f"{rc.get('total_seconds', 0):.2f} | {err_note} |"
+                    )
+                lines.append("")
+        elif real_rows:
+            lines.append("| File | Overall | Verified | Retry | LLM calls | Thời gian (s) | Audit errors | Lỗi |")
+            lines.append("|---|---|---:|---:|---:|---:|---|---|")
+            for r in real_rows:
+                lines.append(
+                    f"| `{r['file']}` | {r['overall_result']} | {r['verified_count']}/7 | {r['retry_count']} | "
+                    f"{r['llm_calls']} | {r['total_seconds']} | {r['audit_errors']} | {r['error'] or '-'} |"
+                )
+            lines.append("")
 
     if charts:
         lines.extend(["## 6. Biểu đồ đã sinh", ""])

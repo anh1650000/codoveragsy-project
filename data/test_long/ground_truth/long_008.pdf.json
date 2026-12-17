@@ -1,0 +1,30 @@
+{
+  "file": "long_008.pdf",
+  "template": "TL1_ENTERPRISE",
+  "scenario": "INTERNAL_CONFLICT",
+  "conflicting_field": "party_b_tax_code",
+  "fields": {
+    "party_a_name": "Công ty TNHH Giải pháp Mekong",
+    "party_b_name": "Công ty Cổ phần Đại Việt",
+    "party_b_tax_code": "0310000004",
+    "party_b_legal_representative": "Phạm Hoàng Long",
+    "contract_value": 650000000,
+    "effective_date": "2026-10-21",
+    "payment_terms": "Thanh toán chia làm 02 đợt: đợt 1 tạm ứng 40% trong vòng 10 ngày sau khi ký, đợt 2 thanh toán 60% trong vòng 20 ngày sau khi nghiệm thu."
+  },
+  "gold_quotes": {
+    "party_a_name": "BÊN A (Bên thuê dịch vụ): Công ty TNHH Giải pháp Mekong.",
+    "party_b_name": "BÊN B (Đối tác thực hiện): Công ty Cổ phần Đại Việt.",
+    "party_b_tax_code": "Mã số thuế Bên B: 0310000004.",
+    "party_b_legal_representative": "Người đại diện hợp pháp Bên B: Phạm Hoàng Long.",
+    "contract_value": "Giá trị hợp đồng chính thức: 650.000.000 đồng (Bằng chữ: 650 triệu đồng).",
+    "effective_date": "Hôm nay, ngày 21-10-2026, hai bên cùng thống nhất ký kết hợp đồng này.",
+    "payment_terms": "Thanh toán chia làm 02 đợt: đợt 1 tạm ứng 40% trong vòng 10 ngày sau khi ký, đợt 2 thanh toán 60% trong vòng 20 ngày sau khi nghiệm thu."
+  },
+  "expected_overall_result": "NEEDS_REVIEW",
+  "expected_audit_error_types": [
+    "INTERNAL_CONFLICT"
+  ],
+  "page_count": 11,
+  "estimated_tokens": 19054
+}
