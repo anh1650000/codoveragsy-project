@@ -1,0 +1,128 @@
+@import "tailwindcss";
+
+/*
+ * Design System — LegalTech Compliance Light Theme
+ * Tham chiếu nguyên tắc UI/UX Pro Max: tương phản WCAG AA (>=4.5:1),
+ * bảng màu tin cậy (Deep Navy + Slate + trạng thái dịu), typography hỗ trợ tiếng Việt chuẩn.
+ */
+@theme {
+  --font-sans: "Be Vietnam Pro", "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-navy-950: #0c1938;
+  --color-navy-900: #132554;
+  --color-navy-800: #1e3a8a;
+  --color-navy-700: #1d4ed8;
+  --color-navy-600: #2563eb;
+  --color-navy-100: #dbeafe;
+  --color-navy-50: #eff6ff;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    color: #0f172a;
+    background-color: #f8fafc;
+  }
+
+  button:not(:disabled),
+  a[href],
+  select:not(:disabled),
+  [role="button"],
+  [role="tab"] {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: 2px;
+  }
+}
+
+/* Số liệu thẳng hàng cho giá trị tiền tệ, mã số thuế, điểm khớp và bộ đếm thời gian */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Thanh cuộn tinh gọn cho khu vực tài liệu và bảng thẩm định */
+.custom-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background-color: #cbd5e1;
+  border-radius: 9999px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-color: #94a3b8;
+}
+
+/* Định dạng nội dung DOCX do backend trả về sao cho giống tờ giấy văn bản pháp lý */
+.docx-paper {
+  font-family: var(--font-sans);
+  color: #1e293b;
+  line-height: 1.65;
+}
+
+.docx-paper > div {
+  border: none !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+  padding: 28px 32px !important;
+}
+
+.docx-paper table {
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.docx-paper mark[data-hl="quote"] {
+  background-color: #fef08a !important;
+  border-bottom: 2px solid #d97706 !important;
+  padding: 1px 3px !important;
+  border-radius: 3px !important;
+  color: #1e293b !important;
+}
+
+.docx-paper mark[data-hl="value"] {
+  background-color: #86efac !important;
+  border-bottom: 2px solid #059669 !important;
+  padding: 1px 5px !important;
+  border-radius: 3px !important;
+  font-weight: 700 !important;
+  color: #064e3b !important;
+}
+
+/* Nhịp báo hoạt động nhẹ nhàng cho bước đang chạy (tôn trọng reduced-motion) */
+@keyframes legal-pulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.3);
+    opacity: 0.45;
+  }
+}
+
+.pulse-indicator {
+  animation: legal-pulse 1.3s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-indicator {
+    animation: none;
+  }
+}

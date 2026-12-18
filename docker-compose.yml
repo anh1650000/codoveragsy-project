@@ -70,21 +70,17 @@ services:
       dockerfile: Dockerfile
       target: ui
     container_name: contract-audit-ui
-    env_file:
-      - .env
-    environment:
-      API_BASE_URL: ${DOCKER_API_BASE_URL}
     ports:
       - "8501:8501"
     depends_on:
       api:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3)"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8501/ || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5
-      start_period: 20s
+      start_period: 10s
     restart: unless-stopped
 
   # Tuỳ chọn chạy Ollama trong Docker bằng: docker compose --profile ollama up

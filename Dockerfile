@@ -35,21 +35,25 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=15s --retries=3 \
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
 
 
-FROM base AS ui
+FROM node:22-alpine AS ui-builder
 
-COPY requirements-ui.txt ./
-RUN pip install --no-cache-dir -r requirements-ui.txt
+WORKDIR /frontend
 
-COPY ui ./ui
-RUN chown -R appuser:appuser /app
+COPY frontend/package*.json ./
+RUN npm ci
 
-ENV STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
+COPY frontend ./
+RUN npm run build
 
-USER appuser
+
+FROM nginx:1.27-alpine AS ui
+
+COPY frontend/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=ui-builder /frontend/dist /usr/share/nginx/html
 
 EXPOSE 8501
 
-HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=3 \
-    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3)"]
+HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["sh", "-c", "wget -q -O /dev/null http://127.0.0.1:8501/ || exit 1"]
 
-CMD ["streamlit", "run", "ui/streamlit_app.py", "--server.address=0.0.0.0", "--server.port=8501", "--server.headless=true"]
+CMD ["nginx", "-g", "daemon off;"]

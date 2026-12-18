@@ -22,3 +22,7 @@ WEEKLY_PROMPTS.md
 README_w1.md
 AGENTS.md
 docs/ROADMAP.md
+frontend/node_modules/
+frontend/dist/
+# Tài liệu báo cáo niên luận cá nhân (giữ nguyên trên máy, không đẩy lên repo public)
+report/
