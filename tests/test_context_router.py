@@ -140,3 +140,91 @@ def test_party_router_keeps_individual_contract_party_blocks_and_cccd():
     assert "PHAN XUÂN AN" in joined
     assert "987650001" in joined
     assert party_ctx.routed_tokens <= 1800
+
+
+def test_party_router_survives_cover_pages_and_body_obligation_noise():
+    """Tài liệu có nhiều trang bìa/mục lục + nhiều câu nghĩa vụ nhắc cả Bên A/Bên B vẫn phải giữ trọn khối khai báo."""
+    chunks: list[dict] = []
+    # 45 chunk trang bìa / mục lục ở đầu tài liệu (đẩy phần khai báo sang trang 4, ngoài early_window)
+    for i in range(45):
+        chunks.append(
+            {
+                "chunk_id": len(chunks),
+                "page": 1 + (i // 15),
+                "text": f"Mục lục bài tập tiểu luận môn học thương mại phần {i + 1} giới thiệu tổng quan.",
+                "block_type": "paragraph",
+            }
+        )
+    # Khối khai báo thực sự ở trang 4
+    chunks.extend(
+        [
+            {"chunk_id": len(chunks), "page": 4, "text": "Bên A: CÔNG TY XUẤT KHẨU NÔNG SẢN MIỀN TÂY", "block_type": "paragraph"},
+            {"chunk_id": len(chunks) + 1, "page": 4, "text": "Địa chỉ: Số 12 Đường 3/2, Cần Thơ", "block_type": "paragraph"},
+            {"chunk_id": len(chunks) + 2, "page": 4, "text": "Đại diện ông(bà) : Dương Gia Linh.", "block_type": "paragraph"},
+            {"chunk_id": len(chunks) + 3, "page": 4, "text": "Chức vụ : Giám đốc.", "block_type": "paragraph"},
+            {"chunk_id": len(chunks) + 4, "page": 4, "text": "Mã số thuế : 0292793890.", "block_type": "paragraph"},
+            {"chunk_id": len(chunks) + 5, "page": 4, "text": "Bên B: CÔNG TY TNHH VẬN TẢI HOÀNG MINH", "block_type": "paragraph"},
+            {"chunk_id": len(chunks) + 6, "page": 4, "text": "Đại diện ông(bà) : Trần Vang Phủ.", "block_type": "table_row"},
+            {"chunk_id": len(chunks) + 7, "page": 4, "text": "Mã số thuế : 0292798020.", "block_type": "table_row"},
+        ]
+    )
+    # 60 câu điều khoản dài nhắc đồng thời cả Bên A, Bên B và mã số thuế
+    for i in range(60):
+        chunks.append(
+            {
+                "chunk_id": len(chunks),
+                "page": 5 + (i // 10),
+                "text": (
+                    f"Điều {i + 3}. Bên A phải thông báo bằng văn bản cho Bên B khi thay đổi địa chỉ hoặc "
+                    f"mã số thuế trước ít nhất 12 giờ để Bên B xuất hóa đơn GTGT cho Bên A theo thỏa thuận."
+                ),
+                "block_type": "paragraph",
+            }
+        )
+
+    router = HybridContextRouter(max_tokens=1800, top_k=16, neighbor_window=1)
+    party_ctx = router.route_for_group(chunks, "party")
+    joined = "\n".join(ch["text"] for ch in party_ctx.chunks)
+
+    assert "CÔNG TY XUẤT KHẨU NÔNG SẢN MIỀN TÂY" in joined
+    assert "CÔNG TY TNHH VẬN TẢI HOÀNG MINH" in joined
+    assert "Trần Vang Phủ" in joined
+    assert "0292798020" in joined
+    assert party_ctx.routed_tokens <= 1800
+
+
+def test_terms_router_survives_oversized_insurance_glossary_and_preserves_subsignals():
+    """Hợp đồng bảo hiểm/tài chính dài với nhiều đoạn quy tắc lớn không được đẩy mất dòng số tiền, ngày hiệu lực và định kỳ đóng phí."""
+    chunks: list[dict] = [
+        {"chunk_id": 0, "page": 1, "text": "HỢP ĐỒNG BẢO HIỂM NHÂN THỌ", "block_type": "heading"},
+        {"chunk_id": 1, "page": 3, "text": "Ngày hiệu lực Hợp đồng : 31/08/2023", "block_type": "paragraph"},
+        {"chunk_id": 2, "page": 3, "text": "- Định kỳ đóng phí : Hàng Năm", "block_type": "paragraph"},
+        {"chunk_id": 3, "page": 3, "text": "- Tổng Phí bảo hiểm Hợp đồng (đồng) : 10.000.000", "block_type": "paragraph"},
+        {"chunk_id": 4, "page": 4, "text": "Số tiền bảo hiểm (đồng): 300.000.000", "block_type": "paragraph"},
+    ]
+    # 45 đoạn định nghĩa dài lặp nhiều từ khóa 'thanh toán', 'giá trị', 'phí bảo hiểm' nhưng không chứa số tiền cụ thể
+    long_boilerplate = (
+        "Quy định chung về giá trị hoàn lại, giá trị tài khoản hợp đồng, điều khoản thanh toán quyền lợi "
+        "bảo hiểm và phương thức thanh toán phí bảo hiểm theo điều kiện tiêu chuẩn của doanh nghiệp bảo hiểm "
+        "áp dụng cho toàn bộ thời hạn bảo hiểm khi bên mua bảo hiểm thực hiện đầy đủ nghĩa vụ thông báo "
+        "bằng văn bản và tuân thủ các điều khoản loại trừ chung trong quy tắc sản phẩm. "
+    ) * 3
+    for i in range(45):
+        chunks.append(
+            {
+                "chunk_id": len(chunks),
+                "page": 5 + (i // 3),
+                "text": f"Mục {i + 1}. {long_boilerplate}",
+                "block_type": "paragraph",
+            }
+        )
+
+    router = HybridContextRouter(max_tokens=1800, top_k=16, neighbor_window=1)
+    terms_ctx = router.route_for_group(chunks, "terms")
+    joined = "\n".join(ch["text"] for ch in terms_ctx.chunks)
+
+    assert "31/08/2023" in joined
+    assert "Hàng Năm" in joined
+    assert "10.000.000" in joined
+    assert "300.000.000" in joined
+    assert terms_ctx.routed_tokens <= 1800
