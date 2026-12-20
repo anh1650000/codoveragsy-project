@@ -8,7 +8,7 @@
 [![Vue 3](https://img.shields.io/badge/Vue_3-Tailwind_CSS-42B883?logo=vuedotjs&logoColor=white)](https://vuejs.org/)
 [![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![Ollama](https://img.shields.io/badge/Ollama-4GB_VRAM_Ready-000000)](https://ollama.com/)
-[![Tests](https://img.shields.io/badge/Tests-96_Backend_%2B_Vitest_UI-brightgreen)](#cách-3-chạy-phát-triển-cục-bộ--kiểm-thử)
+[![Tests](https://img.shields.io/badge/Tests-86_Backend_%2B_11_Vitest_UI-brightgreen)](#cách-3-chạy-phát-triển-cục-bộ--kiểm-thử)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](#6-giấy-phép)
 
 ---
@@ -73,7 +73,7 @@ flowchart LR
 
 | Thành phần                   | Chức năng chính                                                                                                   | Đường dẫn                                                                                                                                |
 | :--------------------------- | :---------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------- |
-| **Giao diện Web (Vue 3)**    | Upload kéo-thả, tiến trình thực thi trực tiếp, bản chiếu PDF/DOCX tô sáng 2 màu, lịch sử phiên                    | [`frontend/`](frontend/) _(bản Streamlit cũ lưu tại [`ui/`](ui/))_                                                                       |
+| **Giao diện Web (Vue 3)**    | Upload kéo-thả, tiến trình thực thi trực tiếp, bản chiếu PDF/DOCX tô sáng 2 màu, lịch sử phiên                    | [`frontend/`](frontend/)                                                                                                                 |
 | **Backend REST API**         | FastAPI bất đồng bộ, chạy nền LangGraph, stream `trace_log`, xuất preview tô sáng                                 | [`app/api/routes.py`](app/api/routes.py), [`app/main.py`](app/main.py)                                                                   |
 | **Điều phối LangGraph**      | Đồ thị trạng thái Đa tác tử tuần tự, phân quyền ghép trường, vòng lặp thử lại                                     | [`app/agent/graph.py`](app/agent/graph.py), [`app/agent/nodes.py`](app/agent/nodes.py)                                                   |
 | **Đọc tài liệu & Preview**   | Phân tách PDF/DOCX kèm bảng biểu; render trang PDF & HTML tô sáng vàng/xanh                                       | [`app/parsing/document_parser.py`](app/parsing/document_parser.py), [`app/parsing/document_preview.py`](app/parsing/document_preview.py) |
@@ -133,7 +133,7 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate  |  Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
 
-# Chạy toàn bộ 96 bài test tự động (không cần GPU/Ollama)
+# Chạy toàn bộ 86 bài test tự động (không cần GPU/Ollama)
 pytest -q
 
 # Chạy thử 1 hợp đồng qua CLI
